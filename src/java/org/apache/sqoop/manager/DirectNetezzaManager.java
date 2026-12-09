@@ -256,11 +256,8 @@ public class DirectNetezzaManager extends NetezzaManager {
 
     LOG.info("Beginning netezza fast path import");
 
-    if (options.getFileLayout() != SqoopOptions.FileLayout.TextFile) {
-      LOG.warn("File import layout " + options.getFileLayout()
-          + " is not supported by");
-      LOG.warn("Netezza direct import; import will proceed as text files.");
-    }
+    LOG.warn("File import layout " + options.getFileLayout()
+        + " is not supported by Netezza direct import; import will proceed as text files.");
 
     importer.runImport(tableName, jarFile, null, options.getConf());
   }
@@ -343,9 +340,6 @@ public class DirectNetezzaManager extends NetezzaManager {
 
   @Override
   public boolean isORMFacilitySelfManaged() {
-    if (options.getHCatTableName() != null) {
-      return false;
-    }
     return true;
   }
 

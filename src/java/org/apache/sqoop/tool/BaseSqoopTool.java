@@ -33,7 +33,6 @@ import org.apache.commons.cli.OptionGroup;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.hadoop.util.StringUtils;
-import org.apache.sqoop.mapreduce.hcat.SqoopHCatUtilities;
 import org.apache.sqoop.util.CredentialsUtil;
 import org.apache.sqoop.util.LoggingUtils;
 import org.apache.sqoop.util.password.CredentialProviderHelper;
@@ -101,10 +100,8 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
   public static final String MAP_COLUMN_JAVA = "map-column-java";
   public static final String MAP_COLUMN_HIVE = "map-column-hive";
 
-  public static final String FMT_SEQUENCEFILE_ARG = "as-sequencefile";
-  public static final String FMT_TEXTFILE_ARG = "as-textfile";
-  public static final String FMT_AVRODATAFILE_ARG = "as-avrodatafile";
   public static final String FMT_PARQUETFILE_ARG = "as-parquetfile";
+  public static final String FMT_ORCFILE_ARG = "as-orcfile";
   public static final String HIVE_IMPORT_ARG = "hive-import";
   public static final String HIVE_TABLE_ARG = "hive-table";
   public static final String HIVE_DATABASE_ARG = "hive-database";
@@ -115,21 +112,8 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
   public static final String HIVE_PARTITION_KEY_ARG = "hive-partition-key";
   public static final String HIVE_PARTITION_VALUE_ARG = "hive-partition-value";
   public static final String HIVE_EXTERNAL_TABLE_LOCATION_ARG = "external-table-dir";
-  public static final String HCATCALOG_PARTITION_KEYS_ARG =
-      "hcatalog-partition-keys";
-  public static final String HCATALOG_PARTITION_VALUES_ARG =
-      "hcatalog-partition-values";
   public static final String CREATE_HIVE_TABLE_ARG =
       "create-hive-table";
-  public static final String HCATALOG_TABLE_ARG = "hcatalog-table";
-  public static final String HCATALOG_DATABASE_ARG = "hcatalog-database";
-  public static final String CREATE_HCATALOG_TABLE_ARG =
-    "create-hcatalog-table";
-  public static final String DROP_AND_CREATE_HCATALOG_TABLE =
-    "drop-and-create-hcatalog-table";
-  public static final String HCATALOG_STORAGE_STANZA_ARG =
-    "hcatalog-storage-stanza";
-  public static final String HCATALOG_HOME_ARG = "hcatalog-home";
   public static final String MAPREDUCE_JOB_NAME = "mapreduce-job-name";
   public static final String NUM_MAPPERS_ARG = "num-mappers";
   public static final String NUM_MAPPERS_SHORT_ARG = "m";
@@ -190,29 +174,6 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
 
   // Arguments for all table imports.
   public static final String ALL_TABLE_EXCLUDES_ARG = "exclude-tables";
-
-  // HBase arguments.
-  public static final String HBASE_TABLE_ARG = "hbase-table";
-  public static final String HBASE_COL_FAM_ARG = "column-family";
-  public static final String HBASE_ROW_KEY_ARG = "hbase-row-key";
-  public static final String HBASE_BULK_LOAD_ENABLED_ARG =
-      "hbase-bulkload";
-  public static final String HBASE_CREATE_TABLE_ARG = "hbase-create-table";
-
-  //Accumulo arguments.
-  public static final String ACCUMULO_TABLE_ARG = "accumulo-table";
-  public static final String ACCUMULO_COL_FAM_ARG = "accumulo-column-family";
-  public static final String ACCUMULO_ROW_KEY_ARG = "accumulo-row-key";
-  public static final String ACCUMULO_VISIBILITY_ARG = "accumulo-visibility";
-  public static final String ACCUMULO_CREATE_TABLE_ARG
-      = "accumulo-create-table";
-  public static final String ACCUMULO_BATCH_SIZE_ARG = "accumulo-batch-size";
-  public static final String ACCUMULO_MAX_LATENCY_ARG = "accumulo-max-latency";
-  public static final String ACCUMULO_ZOOKEEPERS_ARG = "accumulo-zookeepers";
-  public static final String ACCUMULO_INSTANCE_ARG = "accumulo-instance";
-  public static final String ACCUMULO_USER_ARG = "accumulo-user";
-  public static final String ACCUMULO_PASSWORD_ARG = "accumulo-password";
-
 
   // Arguments for the saved job management system.
   public static final String STORAGE_METASTORE_ARG = "meta-connect";
@@ -599,78 +560,48 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
     return hiveOpts;
   }
 
-   /**
-   * @return options governing interaction with HCatalog.
+  /**
+   * @return options governing HDFS columnar file format for import/export
    */
-  protected RelatedOptions getHCatalogOptions() {
-    RelatedOptions hCatOptions = new RelatedOptions("HCatalog arguments");
-    hCatOptions.addOption(OptionBuilder
-      .hasArg()
-      .withDescription("HCatalog table name")
-      .withLongOpt(HCATALOG_TABLE_ARG)
-      .create());
-    hCatOptions.addOption(OptionBuilder
-      .hasArg()
-      .withDescription("HCatalog database name")
-      .withLongOpt(HCATALOG_DATABASE_ARG)
-      .create());
-
-    hCatOptions.addOption(OptionBuilder.withArgName("dir")
-      .hasArg().withDescription("Override $HIVE_HOME")
-      .withLongOpt(HIVE_HOME_ARG)
-      .create());
-    hCatOptions.addOption(OptionBuilder.withArgName("hdir")
-      .hasArg().withDescription("Override $HCAT_HOME")
-      .withLongOpt(HCATALOG_HOME_ARG)
-      .create());
-    hCatOptions.addOption(OptionBuilder.withArgName("partition-key")
-      .hasArg()
-      .withDescription("Sets the partition key to use when importing to hive")
-      .withLongOpt(HIVE_PARTITION_KEY_ARG)
-      .create());
-    hCatOptions.addOption(OptionBuilder.withArgName("partition-value")
-      .hasArg()
-      .withDescription("Sets the partition value to use when importing "
-        + "to hive")
-      .withLongOpt(HIVE_PARTITION_VALUE_ARG)
-      .create());
-    hCatOptions.addOption(OptionBuilder
-      .hasArg()
-      .withDescription("Override mapping for specific column to hive"
-        + " types.")
-      .withLongOpt(MAP_COLUMN_HIVE)
-      .create());
-    hCatOptions.addOption(OptionBuilder.withArgName("partition-key")
-      .hasArg()
-      .withDescription("Sets the partition keys to use when importing to hive")
-      .withLongOpt(HCATCALOG_PARTITION_KEYS_ARG)
-      .create());
-    hCatOptions.addOption(OptionBuilder.withArgName("partition-value")
-      .hasArg()
-      .withDescription("Sets the partition values to use when importing "
-        + "to hive")
-      .withLongOpt(HCATALOG_PARTITION_VALUES_ARG)
-      .create());
-    return hCatOptions;
+  protected RelatedOptions getImportFormatOptions() {
+    RelatedOptions formatOpts = new RelatedOptions(
+        "Import file format arguments");
+    addFileLayoutOptions(formatOpts);
+    return formatOpts;
   }
 
-  protected RelatedOptions getHCatImportOnlyOptions() {
-    RelatedOptions hCatOptions = new RelatedOptions(
-      "HCatalog import specific options");
-    hCatOptions.addOption(OptionBuilder
-      .withDescription("Create HCatalog before import")
-      .withLongOpt(CREATE_HCATALOG_TABLE_ARG)
-      .create());
-    hCatOptions.addOption(OptionBuilder
-      .withDescription("Drop and Create HCatalog before import")
-      .withLongOpt(DROP_AND_CREATE_HCATALOG_TABLE)
-      .create());
-    hCatOptions.addOption(OptionBuilder
-      .hasArg()
-      .withDescription("HCatalog storage stanza for table creation")
-      .withLongOpt(HCATALOG_STORAGE_STANZA_ARG)
-      .create());
-    return hCatOptions;
+  /**
+   * Register --as-parquetfile and --as-orcfile options on the given option group.
+   */
+  @SuppressWarnings("static-access")
+  protected void addFileLayoutOptions(RelatedOptions opts) {
+    opts.addOption(OptionBuilder
+        .withDescription("Use Parquet file format (default)")
+        .withLongOpt(FMT_PARQUETFILE_ARG)
+        .create());
+    opts.addOption(OptionBuilder
+        .withDescription("Use ORC file format")
+        .withLongOpt(FMT_ORCFILE_ARG)
+        .create());
+  }
+
+  /**
+   * Parse --as-parquetfile / --as-orcfile into SqoopOptions.FileLayout.
+   */
+  protected void applyFileLayoutOptions(CommandLine in, SqoopOptions out)
+      throws InvalidOptionsException {
+    boolean asParquet = in.hasOption(FMT_PARQUETFILE_ARG);
+    boolean asOrc = in.hasOption(FMT_ORCFILE_ARG);
+    if (asParquet && asOrc) {
+      throw new InvalidOptionsException(
+          "Cannot specify --" + FMT_PARQUETFILE_ARG + " and --"
+          + FMT_ORCFILE_ARG + " together." + HELP_STR);
+    }
+    if (asParquet) {
+      out.setFileLayout(SqoopOptions.FileLayout.ParquetFile);
+    } else if (asOrc) {
+      out.setFileLayout(SqoopOptions.FileLayout.OrcFile);
+    }
   }
 
   /**
@@ -805,154 +736,12 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
     if (!multiTable) {
       codeGenOpts.addOption(OptionBuilder.withArgName("name")
           .hasArg()
-          .withDescription("Sets the generated class name. "
-          + "This overrides --" + PACKAGE_NAME_ARG + ". When combined "
-          + "with --" + JAR_FILE_NAME_ARG + ", sets the input class.")
+          .withDescription("Sets the generated class name (legacy no-op)")
           .withLongOpt(CLASS_NAME_ARG)
           .create());
     }
     return codeGenOpts;
   }
-
-  protected RelatedOptions getHBaseOptions() {
-    RelatedOptions hbaseOpts =
-        new RelatedOptions("HBase arguments");
-    hbaseOpts.addOption(OptionBuilder.withArgName("table")
-        .hasArg()
-        .withDescription("Import to <table> in HBase")
-        .withLongOpt(HBASE_TABLE_ARG)
-        .create());
-    hbaseOpts.addOption(OptionBuilder.withArgName("family")
-        .hasArg()
-        .withDescription("Sets the target column family for the import")
-        .withLongOpt(HBASE_COL_FAM_ARG)
-        .create());
-    hbaseOpts.addOption(OptionBuilder.withArgName("col")
-        .hasArg()
-        .withDescription("Specifies which input column to use as the row key")
-        .withLongOpt(HBASE_ROW_KEY_ARG)
-        .create());
-    hbaseOpts.addOption(OptionBuilder
-        .withDescription("Enables HBase bulk loading")
-        .withLongOpt(HBASE_BULK_LOAD_ENABLED_ARG)
-        .create());
-    hbaseOpts.addOption(OptionBuilder
-        .withDescription("If specified, create missing HBase tables")
-        .withLongOpt(HBASE_CREATE_TABLE_ARG)
-        .create());
-
-    return hbaseOpts;
-  }
-
-  protected RelatedOptions getAccumuloOptions() {
-    RelatedOptions accumuloOpts =
-      new RelatedOptions("Accumulo arguments");
-    accumuloOpts.addOption(OptionBuilder.withArgName("table")
-      .hasArg()
-      .withDescription("Import to <table> in Accumulo")
-      .withLongOpt(ACCUMULO_TABLE_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("family")
-      .hasArg()
-      .withDescription("Sets the target column family for the import")
-      .withLongOpt(ACCUMULO_COL_FAM_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("col")
-      .hasArg()
-      .withDescription("Specifies which input column to use as the row key")
-      .withLongOpt(ACCUMULO_ROW_KEY_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("vis")
-      .hasArg()
-      .withDescription("Visibility token to be applied to all rows imported")
-      .withLongOpt(ACCUMULO_VISIBILITY_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder
-      .withDescription("If specified, create missing Accumulo tables")
-      .withLongOpt(ACCUMULO_CREATE_TABLE_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("size")
-      .hasArg()
-      .withDescription("Batch size in bytes")
-      .withLongOpt(ACCUMULO_BATCH_SIZE_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("latency")
-      .hasArg()
-      .withDescription("Max write latency in milliseconds")
-      .withLongOpt(ACCUMULO_MAX_LATENCY_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("zookeepers")
-      .hasArg()
-      .withDescription("Comma-separated list of zookeepers (host:port)")
-      .withLongOpt(ACCUMULO_ZOOKEEPERS_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("instance")
-      .hasArg()
-      .withDescription("Accumulo instance name.")
-      .withLongOpt(ACCUMULO_INSTANCE_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("user")
-      .hasArg()
-      .withDescription("Accumulo user name.")
-      .withLongOpt(ACCUMULO_USER_ARG)
-      .create());
-    accumuloOpts.addOption(OptionBuilder.withArgName("password")
-      .hasArg()
-      .withDescription("Accumulo password.")
-      .withLongOpt(ACCUMULO_PASSWORD_ARG)
-      .create());
-
-    return accumuloOpts;
-  }
-
-  protected void applyAccumuloOptions(CommandLine in, SqoopOptions out) {
-    if (in.hasOption(ACCUMULO_TABLE_ARG)) {
-      out.setAccumuloTable(in.getOptionValue(ACCUMULO_TABLE_ARG));
-    }
-
-    if (in.hasOption(ACCUMULO_COL_FAM_ARG)) {
-      out.setAccumuloColFamily(in.getOptionValue(ACCUMULO_COL_FAM_ARG));
-    }
-
-    if (in.hasOption(ACCUMULO_ROW_KEY_ARG)) {
-      out.setAccumuloRowKeyColumn(in.getOptionValue(ACCUMULO_ROW_KEY_ARG));
-    }
-
-    if (in.hasOption(ACCUMULO_VISIBILITY_ARG)) {
-      out.setAccumuloVisibility(in.getOptionValue(ACCUMULO_VISIBILITY_ARG));
-    }
-
-    if (in.hasOption(ACCUMULO_CREATE_TABLE_ARG)) {
-      out.setCreateAccumuloTable(true);
-    }
-
-    if (in.hasOption(ACCUMULO_BATCH_SIZE_ARG)) {
-      out.setAccumuloBatchSize(Long.parseLong(
-        in.getOptionValue(ACCUMULO_BATCH_SIZE_ARG)));
-    }
-
-    if (in.hasOption(ACCUMULO_MAX_LATENCY_ARG)) {
-      out.setAccumuloMaxLatency(Long.parseLong(
-        in.getOptionValue(ACCUMULO_MAX_LATENCY_ARG)));
-    }
-
-    if (in.hasOption(ACCUMULO_ZOOKEEPERS_ARG)) {
-      out.setAccumuloZookeepers(in.getOptionValue(ACCUMULO_ZOOKEEPERS_ARG));
-    }
-
-    if (in.hasOption(ACCUMULO_INSTANCE_ARG)) {
-      out.setAccumuloInstance(in.getOptionValue(ACCUMULO_INSTANCE_ARG));
-    }
-
-    if (in.hasOption(ACCUMULO_USER_ARG)) {
-      out.setAccumuloUser(in.getOptionValue(ACCUMULO_USER_ARG));
-    }
-
-    if (in.hasOption(ACCUMULO_PASSWORD_ARG)) {
-      out.setAccumuloPassword(in.getOptionValue(ACCUMULO_PASSWORD_ARG));
-    }
-  }
-
 
   @SuppressWarnings("static-access")
   protected void addValidationOpts(RelatedOptions validationOptions) {
@@ -1222,61 +1011,6 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
 
   }
 
-  protected void applyHCatalogOptions(CommandLine in, SqoopOptions out) {
-    if (in.hasOption(HCATALOG_TABLE_ARG)) {
-      out.setHCatTableName(in.getOptionValue(HCATALOG_TABLE_ARG));
-    }
-
-    if (in.hasOption(HCATALOG_DATABASE_ARG)) {
-      out.setHCatDatabaseName(in.getOptionValue(HCATALOG_DATABASE_ARG));
-    }
-
-    if (in.hasOption(HCATALOG_STORAGE_STANZA_ARG)) {
-      out.setHCatStorageStanza(in.getOptionValue(HCATALOG_STORAGE_STANZA_ARG));
-    }
-
-    if (in.hasOption(CREATE_HCATALOG_TABLE_ARG)) {
-      out.setCreateHCatalogTable(true);
-    }
-
-    if (in.hasOption(DROP_AND_CREATE_HCATALOG_TABLE)) {
-      out.setDropAndCreateHCatalogTable(true);
-    }
-
-    if (in.hasOption(HCATALOG_HOME_ARG)) {
-      out.setHCatHome(in.getOptionValue(HCATALOG_HOME_ARG));
-    }
-
-    // Allow some of the hive options also
-
-    if (in.hasOption(HIVE_HOME_ARG)) {
-      out.setHiveHome(in.getOptionValue(HIVE_HOME_ARG));
-    }
-
-    if (in.hasOption(HCATCALOG_PARTITION_KEYS_ARG)) {
-      out.setHCatalogPartitionKeys(
-        in.getOptionValue(HCATCALOG_PARTITION_KEYS_ARG));
-    }
-
-    if (in.hasOption(HCATALOG_PARTITION_VALUES_ARG)) {
-      out.setHCatalogPartitionValues(
-        in.getOptionValue(HCATALOG_PARTITION_VALUES_ARG));
-    }
-
-    if (in.hasOption(HIVE_PARTITION_KEY_ARG)) {
-      out.setHivePartitionKey(in.getOptionValue(HIVE_PARTITION_KEY_ARG));
-    }
-
-    if (in.hasOption(HIVE_PARTITION_VALUE_ARG)) {
-      out.setHivePartitionValue(in.getOptionValue(HIVE_PARTITION_VALUE_ARG));
-    }
-
-    if (in.hasOption(MAP_COLUMN_HIVE)) {
-      out.setMapColumnHive(in.getOptionValue(MAP_COLUMN_HIVE));
-    }
-
-  }
-
 
   protected void applyOutputFormatOptions(CommandLine in, SqoopOptions out)
       throws InvalidOptionsException {
@@ -1385,26 +1119,6 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
     }
   }
 
-  protected void applyHBaseOptions(CommandLine in, SqoopOptions out) {
-    if (in.hasOption(HBASE_TABLE_ARG)) {
-      out.setHBaseTable(in.getOptionValue(HBASE_TABLE_ARG));
-    }
-
-    if (in.hasOption(HBASE_COL_FAM_ARG)) {
-      out.setHBaseColFamily(in.getOptionValue(HBASE_COL_FAM_ARG));
-    }
-
-    if (in.hasOption(HBASE_ROW_KEY_ARG)) {
-      out.setHBaseRowKeyColumn(in.getOptionValue(HBASE_ROW_KEY_ARG));
-    }
-
-    out.setHBaseBulkLoadEnabled(in.hasOption(HBASE_BULK_LOAD_ENABLED_ARG));
-
-    if (in.hasOption(HBASE_CREATE_TABLE_ARG)) {
-      out.setCreateHBaseTable(true);
-    }
-  }
-
   protected void applyValidationOptions(CommandLine in, SqoopOptions out)
     throws InvalidOptionsException {
     if (in.hasOption(VALIDATE_ARG)) {
@@ -1488,34 +1202,6 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
               + " option." + HELP_STR);
     }
 
-    // Make sure that one of hCatalog or hive jobs are used
-    String hCatTable = options.getHCatTableName();
-    if (hCatTable != null && options.doHiveImport()) {
-      throw new InvalidOptionsException("The " + HCATALOG_TABLE_ARG
-        + " option conflicts with the " + HIVE_IMPORT_ARG
-        + " option." + HELP_STR);
-    }
-
-    if (options.doHiveImport()
-        && options.getFileLayout() == SqoopOptions.FileLayout.AvroDataFile) {
-      throw new InvalidOptionsException("Hive import is not compatible with "
-        + "importing into AVRO format.");
-    }
-
-    if (options.doHiveImport()
-        && options.getFileLayout() == SqoopOptions.FileLayout.SequenceFile) {
-      throw new InvalidOptionsException("Hive import is not compatible with "
-        + "importing into SequenceFile format.");
-    }
-
-    // Hive import and create hive table not compatible for ParquetFile format
-    if (options.doHiveImport()
-        && options.doFailIfHiveTableExists()
-        && options.getFileLayout() == SqoopOptions.FileLayout.ParquetFile) {
-      throw new InvalidOptionsException("Hive import and create hive table is not compatible with "
-        + "importing into ParquetFile format.");
-      }
-
     if (options.doHiveImport()
         && options.getIncrementalMode().equals(IncrementalMode.DateLastModified)) {
       throw new InvalidOptionsException(HIVE_IMPORT_WITH_LASTMODIFIED_NOT_SUPPORTED);
@@ -1528,270 +1214,27 @@ public abstract class BaseSqoopTool extends com.cloudera.sqoop.tool.SqoopTool {
           + " yet supported. Please remove the parameter --append-mode");
     }
 
-    // Many users are reporting issues when they are trying to import data
-    // directly into hive warehouse. This should prevent users from doing
-    // so in case of a default location.
-    String defaultHiveWarehouse = "/user/hive/warehouse";
-    if (options.doHiveImport()
-      && ((
-        options.getWarehouseDir() != null
-        && options.getWarehouseDir().startsWith(defaultHiveWarehouse)
-        ) || (
-        options.getTargetDir() != null
-        && options.getTargetDir().startsWith(defaultHiveWarehouse)
-    ))) {
-      LOG.warn("It seems that you're doing hive import directly into default");
-      LOG.warn("hive warehouse directory which is not supported. Sqoop is");
-      LOG.warn("firstly importing data into separate directory and then");
-      LOG.warn("inserting data into hive. Please consider removing");
-      LOG.warn("--target-dir or --warehouse-dir into /user/hive/warehouse in");
-      LOG.warn("case that you will detect any issues.");
-    }
-
     // Warn about using hive specific arguments without hive import itself
-    // In HCatalog support some of the Hive options are reused
     if (!options.doHiveImport()
-      && (((options.getHiveHome() != null
-        && !options.getHiveHome().
-          equals(SqoopOptions.getHiveHomeDefault())
-          && hCatTable == null))
+      && ((options.getHiveHome() != null
+        && !options.getHiveHome().equals(SqoopOptions.getHiveHomeDefault()))
       || options.doOverwriteHiveTable()
       || options.doFailIfHiveTableExists()
       || (options.getHiveTableName() != null
         && !options.getHiveTableName().equals(options.getTableName()))
-        || (options.getHivePartitionKey() != null && hCatTable == null)
-        || (options.getHivePartitionValue() != null && hCatTable == null)
-        || (options.getMapColumnHive().size() > 0 && hCatTable == null))) {
-      LOG.warn("It seems that you've specified at least one of following:");
-      LOG.warn("\t--hive-home");
-      LOG.warn("\t--hive-overwrite");
-      LOG.warn("\t--create-hive-table");
-      LOG.warn("\t--hive-table");
-      LOG.warn("\t--hive-partition-key");
-      LOG.warn("\t--hive-partition-value");
-      LOG.warn("\t--map-column-hive");
-      LOG.warn("Without specifying parameter --hive-import. Please note that");
-      LOG.warn("those arguments will not be used in this session. Either");
-      LOG.warn("specify --hive-import to apply them correctly or remove them");
-      LOG.warn("from command line to remove this warning.");
-      LOG.info("Please note that --hive-home, --hive-partition-key, ");
-      LOG.info("\t hive-partition-value and --map-column-hive options are ");
-      LOG.info("\t are also valid for HCatalog imports and exports");
+      || options.getHivePartitionKey() != null
+      || options.getHivePartitionValue() != null
+      || options.getMapColumnHive().size() > 0)) {
+      LOG.warn("It seems that you've specified Hive options without --hive-import.");
     }
-    // importing to Hive external tables requires target directory to be set
-    // for external table's location
-    Boolean isNotHiveImportButExternalTableDirIsSet = !options.doHiveImport() && !org.apache.commons.lang.StringUtils.isBlank(options.getHiveExternalTableDir());
+
+    Boolean isNotHiveImportButExternalTableDirIsSet = !options.doHiveImport()
+        && !org.apache.commons.lang.StringUtils.isBlank(options.getHiveExternalTableDir());
     if (isNotHiveImportButExternalTableDirIsSet) {
       LOG.warn("Importing to external Hive table requires --hive-import parameter to be set");
-      throw new InvalidOptionsException("Importing to external Hive table requires --hive-import parameter to be set."
-          + HELP_STR);
-    }
-  }
-
-  protected void validateAccumuloOptions(SqoopOptions options)
-      throws InvalidOptionsException {
-    if ((options.getAccumuloColFamily() != null
-        && options.getAccumuloTable() == null)
-        || (options.getAccumuloColFamily() == null
-        && options.getAccumuloTable() != null)) {
       throw new InvalidOptionsException(
-          "Both --accumulo-table and --accumulo-column-family must be set."
+          "Importing to external Hive table requires --hive-import parameter to be set."
           + HELP_STR);
-    }
-
-    if (options.getAccumuloTable() != null
-        && options.getHBaseTable() != null) {
-      throw new InvalidOptionsException("HBase import is incompatible with "
-            + "Accumulo import.");
-    }
-    if (options.getAccumuloTable() != null
-        && options.getFileLayout() != SqoopOptions.FileLayout.TextFile) {
-      throw new InvalidOptionsException("Accumulo import is not compatible "
-        + "with importing into file format.");
-    }
-    if (options.getAccumuloTable() != null
-        && options.getHBaseColFamily() != null) {
-      throw new InvalidOptionsException("Use --accumulo-column-family with "
-            + "Accumulo import.");
-    }
-    if (options.getAccumuloTable() != null
-        && options.getAccumuloUser() == null) {
-      throw
-        new InvalidOptionsException("Must specify Accumulo user.");
-    }
-    if (options.getAccumuloTable() != null
-        && options.getAccumuloInstance() == null) {
-      throw new
-        InvalidOptionsException("Must specify Accumulo instance.");
-    }
-    if (options.getAccumuloTable() != null
-        && options.getAccumuloZookeepers() == null) {
-      throw new
-        InvalidOptionsException("Must specify Zookeeper server(s).");
-    }
-  }
-
-  protected void validateHCatalogOptions(SqoopOptions options)
-    throws InvalidOptionsException {
-    // Make sure that one of hCatalog or hive jobs are used
-    String hCatTable = options.getHCatTableName();
-    if (hCatTable == null) {
-      if (options.getHCatHome() != null && !options.getHCatHome().
-        equals(SqoopOptions.getHCatHomeDefault())) {
-        LOG.warn("--hcatalog-home option will be ignored in "
-          + "non-HCatalog jobs");
-      }
-      if (options.getHCatDatabaseName() != null) {
-        LOG.warn("--hcatalog-database option will be ignored  "
-          + "without --hcatalog-table");
-      }
-
-      if (options.getHCatStorageStanza() != null) {
-        LOG.warn("--hcatalog-storage-stanza option will be ignored "
-          + "without --hatalog-table");
-      }
-      return;
-    }
-    if(isSet(options.getHCatTableName()) && SqoopHCatUtilities.isHCatView(options)){
-      throw  new InvalidOptionsException("Reads/Writes from and to Views are not supported by HCatalog");
-    }
-
-    if (options.explicitInputDelims()) {
-      LOG.warn("Input field/record delimiter options are not "
-        + "used in HCatalog jobs unless the format is text.   It is better "
-        + "to use --hive-import in those cases.  For text formats");
-    }
-    if (options.explicitOutputDelims()
-      || options.getHiveDelimsReplacement() != null
-      || options.doHiveDropDelims()) {
-      LOG.warn("Output field/record delimiter options are not useful"
-        + " in HCatalog jobs for most of the output types except text based "
-        + " formats is text. It is better "
-        + "to use --hive-import in those cases.  For non text formats, ");
-    }
-    if (options.doHiveImport()) {
-      throw new InvalidOptionsException("The " + HCATALOG_TABLE_ARG
-        + " option conflicts with the " + HIVE_IMPORT_ARG
-        + " option." + HELP_STR);
-    }
-    if (options.getTargetDir() != null) {
-      throw new InvalidOptionsException("The " + TARGET_DIR_ARG
-        + " option conflicts with the " + HCATALOG_TABLE_ARG
-        + " option." + HELP_STR);
-    }
-    if (options.getWarehouseDir() != null) {
-      throw new InvalidOptionsException("The " + WAREHOUSE_DIR_ARG
-        + " option conflicts with the " + HCATALOG_TABLE_ARG
-        + " option." + HELP_STR);
-    }
-
-    if (options.isAppendMode()) {
-      throw new InvalidOptionsException("Append mode for imports is not "
-        + " compatible with HCatalog. Please remove the parameter"
-        + "--append-mode");
-    }
-    if (options.getExportDir() != null) {
-      throw new InvalidOptionsException("The " + EXPORT_PATH_ARG
-        + " option conflicts with the " + HCATALOG_TABLE_ARG
-        + " option." + HELP_STR);
-    }
-
-    if (options.getFileLayout() == SqoopOptions.FileLayout.AvroDataFile) {
-      throw new InvalidOptionsException("HCatalog job is not compatible with "
-        + " AVRO format option " + FMT_AVRODATAFILE_ARG
-        + " option." + HELP_STR);
-
-    }
-
-    if (options.getFileLayout() == SqoopOptions.FileLayout.SequenceFile) {
-      throw new InvalidOptionsException("HCatalog job  is not compatible with "
-        + "SequenceFile format option " + FMT_SEQUENCEFILE_ARG
-        + " option." + HELP_STR);
-    }
-
-    if (options.getFileLayout() == SqoopOptions.FileLayout.ParquetFile) {
-      throw new InvalidOptionsException("HCatalog job  is not compatible with "
-        + "SequenceFile format option " + FMT_PARQUETFILE_ARG
-        + " option." + HELP_STR);
-    }
-
-    if (options.getHCatalogPartitionKeys() != null
-        && options.getHCatalogPartitionValues() == null) {
-      throw new InvalidOptionsException("Either both --hcatalog-partition-keys"
-        + " and --hcatalog-partition-values should be provided or both of these"
-        + " options should be omitted.");
-    }
-
-    if (options.getHCatalogPartitionKeys() != null) {
-      if (options.getHivePartitionKey() != null) {
-        LOG.warn("Both --hcatalog-partition-keys and --hive-partition-key"
-            + "options are provided.  --hive-partition-key option will be"
-            + "ignored");
-      }
-
-      String[] keys = options.getHCatalogPartitionKeys().split(",");
-      String[] vals = options.getHCatalogPartitionValues().split(",");
-
-      if (keys.length != vals.length) {
-        throw new InvalidOptionsException("Number of static partition keys "
-          + "provided dpes match the number of partition values");
-      }
-
-      for (int i = 0; i < keys.length; ++i) {
-        String k = keys[i].trim();
-        if (k.isEmpty()) {
-          throw new InvalidOptionsException(
-            "Invalid HCatalog static partition key at position " + i);
-        }
-      }
-      for (int i = 0; i < vals.length; ++i) {
-        String v = vals[i].trim();
-        if (v.isEmpty()) {
-          throw new InvalidOptionsException(
-            "Invalid HCatalog static partition key at position " + v);
-        }
-      }
-    } else {
-      if (options.getHivePartitionKey() != null
-          && options.getHivePartitionValue() == null) {
-        throw new InvalidOptionsException("Either both --hive-partition-key and"
-            + " --hive-partition-value options should be provided or both of "
-            + "these options should be omitted");
-      }
-    }
-    if (options.doCreateHCatalogTable() &&
-            options.doDropAndCreateHCatalogTable()) {
-      throw new InvalidOptionsException("Options --create-hcatalog-table" +
-              " and --drop-and-create-hcatalog-table are mutually exclusive." +
-              " Use any one of them");
-    }
-  }
-
-  private boolean isSet(String option) {
-    return org.apache.commons.lang.StringUtils.isNotBlank(option);
-  }
-
-  protected void validateHBaseOptions(SqoopOptions options)
-      throws InvalidOptionsException {
-    if ((options.getHBaseColFamily() != null && options.getHBaseTable() == null)
-        || (options.getHBaseColFamily() == null
-        && options.getHBaseTable() != null)) {
-      throw new InvalidOptionsException(
-          "Both --hbase-table and --column-family must be set together."
-          + HELP_STR);
-    }
-
-    if (options.isBulkLoadEnabled() && options.getHBaseTable() == null) {
-      String validationMessage = String.format("Can't run import with %s "
-          + "without %s",
-          BaseSqoopTool.HBASE_BULK_LOAD_ENABLED_ARG,
-          BaseSqoopTool.HBASE_TABLE_ARG);
-      throw new InvalidOptionsException(validationMessage);
-    }
-
-    if (options.getHBaseTable() != null && options.getFileLayout() != SqoopOptions.FileLayout.TextFile) {
-      String validationMessage = String.format("Can't run HBase import with file layout: %s", options.getFileLayout());
-      throw new InvalidOptionsException(validationMessage);
     }
   }
 

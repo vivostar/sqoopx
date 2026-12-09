@@ -86,7 +86,7 @@ public class JobBase {
     this.mapperClass = mapperClass;
     this.inputFormatClass = inputFormatClass;
     this.outputFormatClass = outputFormatClass;
-    isHCatJob = options.getHCatTableName() != null;
+    this.isHCatJob = false;
   }
 
   /**

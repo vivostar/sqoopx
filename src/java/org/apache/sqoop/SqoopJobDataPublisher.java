@@ -21,7 +21,6 @@ package org.apache.sqoop;
 import org.apache.hadoop.security.UserGroupInformation;
 import org.apache.sqoop.mapreduce.ExportJobBase;
 import org.apache.sqoop.mapreduce.ImportJobBase;
-import org.apache.sqoop.mapreduce.hcat.SqoopHCatUtilities;
 
 import java.util.Properties;
 
@@ -30,6 +29,8 @@ import java.util.Properties;
  * Currently supports Hive import actions only.
  */
 public class SqoopJobDataPublisher {
+
+    public static final String DEFAULT_HIVE_DB = "default";
 
     public static class Data {
 
@@ -97,7 +98,7 @@ public class SqoopJobDataPublisher {
             this.storeType = storeType;
             this.storeTable = (storeTable == null) ? hiveTable : storeTable;
             this.storeQuery = storeQuery;
-            this.hiveDB = (hiveDB == null) ? SqoopHCatUtilities.DEFHCATDB : hiveDB;
+            this.hiveDB = (hiveDB == null) ? DEFAULT_HIVE_DB : hiveDB;
             this.hiveTable = hiveTable;
             this.commandLineOpts = commandLineOpts;
             this.startTime = startTime;
@@ -117,14 +118,12 @@ public class SqoopJobDataPublisher {
             String hiveDatabase = null;
             if (ExportJobBase.OPERATION.equals(operation)) {
                 // export job data
-                hiveTableName = options.getHCatTableName();
-                hiveDatabase = options.getHCatDatabaseName();
+                hiveTableName = options.getHiveTableName();
+                hiveDatabase = options.getHiveDatabaseName();
             } else if (ImportJobBase.OPERATION.equals(operation)){
                 // import job data
-                hiveTableName = options.doHiveImport() ?
-                        options.getHiveTableName() : options.getHCatTableName();
-                hiveDatabase = options.doHiveImport() ?
-                        options.getHiveDatabaseName() : options.getHCatDatabaseName();
+                hiveTableName = options.getHiveTableName();
+                hiveDatabase = options.getHiveDatabaseName();
             } else {
                 throw new Exception("Data published for unsupported Operation "
                         + operation + " in SqoopJobDataPublisher");

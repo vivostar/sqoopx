@@ -202,9 +202,9 @@ fi
 
 SQOOP_CLASSPATH=${SQOOP_CONF_DIR}:${SQOOP_CLASSPATH}
 
-# If there's a build subdir, use Ivy-retrieved dependencies too.
-if [ -d "$SQOOP_HOME/build/ivy/lib/sqoop" ]; then
-  for f in $SQOOP_HOME/build/ivy/lib/sqoop/*/*.jar; do
+# If there's a build subdir, use Maven-retrieved dependencies too.
+if [ -d "$SQOOP_HOME/build/lib" ]; then
+  for f in $SQOOP_HOME/build/lib/*/*.jar; do
     SQOOP_CLASSPATH=${SQOOP_CLASSPATH}:$f;
   done
 fi

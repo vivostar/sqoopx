@@ -31,12 +31,9 @@ import org.apache.hadoop.mapreduce.lib.output.NullOutputFormat;
 import org.apache.sqoop.lib.DelimiterSet;
 import org.apache.sqoop.manager.DirectNetezzaManager;
 import
-  org.apache.sqoop.mapreduce.db.netezza.NetezzaExternalTableHCatExportMapper;
-import
   org.apache.sqoop.mapreduce.db.netezza.NetezzaExternalTableRecordExportMapper;
 import
   org.apache.sqoop.mapreduce.db.netezza.NetezzaExternalTableTextExportMapper;
-import org.apache.sqoop.mapreduce.hcat.SqoopHCatUtilities;
 
 import com.cloudera.sqoop.manager.ConnManager;
 import com.cloudera.sqoop.manager.ExportJobContext;
@@ -86,9 +83,6 @@ public class NetezzaExternalTableExportJob extends ExportJobBase {
   @Override
   protected Class<? extends InputFormat> getInputFormatClass()
       throws ClassNotFoundException {
-    if (isHCatJob) {
-      return SqoopHCatUtilities.getInputFormatClass();
-    }
     return super.getInputFormatClass();
   }
 
@@ -97,11 +91,6 @@ public class NetezzaExternalTableExportJob extends ExportJobBase {
      String tableClassName, String splitCol)
      throws ClassNotFoundException, IOException {
     super.configureInputFormat(job, tableName, tableClassName, splitCol);
-    if (isHCatJob) {
-      SqoopHCatUtilities.configureExportInputFormat(options, job,
-          context.getConnManager(), tableName, job.getConfiguration());
-      return;
-    }
   }
   @Override
   protected void configureOutputFormat(Job job, String tableName,
@@ -146,9 +135,6 @@ public class NetezzaExternalTableExportJob extends ExportJobBase {
 
   @Override
   protected Class<? extends Mapper> getMapperClass() {
-    if (isHCatJob) {
-      return NetezzaExternalTableHCatExportMapper.class;
-    }
     if (inputIsSequenceFiles()) {
       return NetezzaExternalTableRecordExportMapper.class;
     } else {

@@ -82,12 +82,8 @@ public class DirectMySQLManager
 
     LOG.info("Beginning mysqldump fast path import");
 
-    if (options.getFileLayout() != SqoopOptions.FileLayout.TextFile) {
-      // TODO(aaron): Support SequenceFile-based load-in.
-      LOG.warn("File import layout " + options.getFileLayout()
-          + " is not supported by");
-      LOG.warn("MySQL direct import; import will proceed as text files.");
-    }
+    LOG.warn("File import layout " + options.getFileLayout()
+        + " is not supported by MySQL direct import; import will proceed as text files.");
 
     importer.runImport(tableName, jarFile, splitCol, options.getConf());
   }

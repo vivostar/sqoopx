@@ -31,7 +31,6 @@ import org.apache.commons.logging.LogFactory;
 import com.cloudera.sqoop.SqoopOptions;
 import com.cloudera.sqoop.SqoopOptions.InvalidOptionsException;
 import com.cloudera.sqoop.cli.RelatedOptions;
-import com.cloudera.sqoop.hive.HiveImport;
 import com.cloudera.sqoop.util.ImportException;
 
 /**
@@ -75,7 +74,6 @@ public class ImportAllTablesTool extends com.cloudera.sqoop.tool.ImportTool {
   @Override
   /** {@inheritDoc} */
   public int run(SqoopOptions options) {
-    HiveImport hiveImport = null;
     Set<String> excludes = new HashSet<String>();
 
     if (!init(options)) {
@@ -83,10 +81,6 @@ public class ImportAllTablesTool extends com.cloudera.sqoop.tool.ImportTool {
     }
 
     try {
-      if (options.doHiveImport()) {
-        hiveImport = new HiveImport(options, manager, options.getConf(), false);
-      }
-
       if (options.getAllTablesExclude() != null) {
         excludes.addAll(Arrays.asList(options.getAllTablesExclude().split(",")));
       }
@@ -107,7 +101,7 @@ public class ImportAllTablesTool extends com.cloudera.sqoop.tool.ImportTool {
              * we set it to the configured number before each import.
              */
             options.setNumMappers(numMappers);
-            importTable(options, tableName, hiveImport);
+            importTable(options, tableName);
           }
         }
       }

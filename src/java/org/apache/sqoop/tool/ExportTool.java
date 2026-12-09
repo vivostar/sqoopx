@@ -25,6 +25,14 @@ import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.OptionBuilder;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FSDataInputStream;
+import org.apache.hadoop.fs.FileStatus;
+import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.Path;
+import org.apache.sqoop.mapreduce.JdbcExportJob;
+import org.apache.sqoop.mapreduce.orc.OrcExportJob;
+import org.apache.sqoop.mapreduce.parquet.ParquetExportJob;
 
 import com.cloudera.sqoop.SqoopOptions;
 import com.cloudera.sqoop.SqoopOptions.InvalidOptionsException;
@@ -35,17 +43,19 @@ import com.cloudera.sqoop.manager.ExportJobContext;
 import com.cloudera.sqoop.util.ExportException;
 
 /**
- * Tool that performs HDFS exports to databases.
+ * Tool that performs HDFS Parquet/ORC exports to relational databases.
  */
 public class ExportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
 
   public static final Log LOG = LogFactory.getLog(ExportTool.class.getName());
 
   private CodeGenTool codeGenerator;
+  private boolean fileLayoutExplicitlySet;
 
   public ExportTool() {
     super("export");
     this.codeGenerator = new CodeGenTool();
+    this.fileLayoutExplicitlySet = false;
   }
 
   /**
@@ -55,16 +65,132 @@ public class ExportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     return codeGenerator.getGeneratedJarFiles();
   }
 
-  private void exportTable(SqoopOptions options, String tableName)
-      throws ExportException, IOException {
-    String jarFile = null;
+  /**
+   * Inspect the first non-empty visible data file under exportPath and detect
+   * whether it is a Parquet file ("PAR1") or ORC file ("ORC").
+   *
+   * @param conf Hadoop configuration
+   * @param exportPath HDFS file or directory path
+   * @return detected FileLayout, or null if not recognized / no data file found
+   */
+  public static SqoopOptions.FileLayout detectFileLayoutFromMagic(
+      Configuration conf, Path exportPath) throws IOException {
+    if (exportPath == null) {
+      return null;
+    }
+    Configuration effectiveConf = conf != null ? conf : new Configuration();
+    FileSystem fs = exportPath.getFileSystem(effectiveConf);
+    FileStatus[] statuses = fs.globStatus(exportPath);
+    if (statuses == null || statuses.length == 0) {
+      return null;
+    }
 
-    // Generate the ORM code for the tables.
-    jarFile = codeGenerator.generateORM(options, tableName);
+    Path sampleFile = findFirstNonEmptyDataFile(fs, statuses);
+    if (sampleFile == null) {
+      return null;
+    }
+
+    byte[] header = new byte[4];
+    int bytesRead = 0;
+    FSDataInputStream in = fs.open(sampleFile);
+    try {
+      while (bytesRead < header.length) {
+        int n = in.read(header, bytesRead, header.length - bytesRead);
+        if (n < 0) {
+          break;
+        }
+        bytesRead += n;
+      }
+    } finally {
+      in.close();
+    }
+
+    if (bytesRead >= 4
+        && header[0] == 'P' && header[1] == 'A'
+        && header[2] == 'R' && header[3] == '1') {
+      return SqoopOptions.FileLayout.ParquetFile;
+    }
+    if (bytesRead >= 3
+        && header[0] == 'O' && header[1] == 'R' && header[2] == 'C') {
+      return SqoopOptions.FileLayout.OrcFile;
+    }
+    return null;
+  }
+
+  private static Path findFirstNonEmptyDataFile(FileSystem fs, FileStatus[] statuses)
+      throws IOException {
+    for (FileStatus status : statuses) {
+      if (status == null) {
+        continue;
+      }
+      if (status.isDirectory()) {
+        FileStatus[] children = fs.listStatus(status.getPath());
+        if (children != null) {
+          for (FileStatus child : children) {
+            String name = child.getPath().getName();
+            if (!child.isDirectory() && child.getLen() > 0
+                && !name.startsWith("_") && !name.startsWith(".")) {
+              return child.getPath();
+            }
+          }
+        }
+      } else {
+        String name = status.getPath().getName();
+        if (status.getLen() > 0 && !name.startsWith("_") && !name.startsWith(".")) {
+          return status.getPath();
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Resolve the input file format for export: honor explicit CLI selection
+   * (--as-parquetfile / --as-orcfile) first; otherwise auto-detect via file
+   * magic bytes in --export-dir.
+   */
+  protected SqoopOptions.FileLayout resolveExportFileLayout(SqoopOptions options)
+      throws IOException {
+    if (this.fileLayoutExplicitlySet && options.getFileLayout() != null) {
+      return options.getFileLayout();
+    }
+    if (options.getExportDir() != null) {
+      SqoopOptions.FileLayout detected = detectFileLayoutFromMagic(
+          options.getConf(), new Path(options.getExportDir()));
+      if (detected != null) {
+        LOG.info("Auto-detected export file format from magic bytes: " + detected);
+        options.setFileLayout(detected);
+        return detected;
+      }
+    }
+    return options.getFileLayout() != null
+        ? options.getFileLayout()
+        : SqoopOptions.FileLayout.ParquetFile;
+  }
+
+  /**
+   * Create the MapReduce export job corresponding to the resolved FileLayout.
+   */
+  protected JdbcExportJob createExportJob(SqoopOptions options,
+      ExportJobContext context) throws IOException {
+    SqoopOptions.FileLayout layout = resolveExportFileLayout(options);
+    if (layout == SqoopOptions.FileLayout.OrcFile) {
+      return new OrcExportJob(context);
+    }
+    return new ParquetExportJob(context);
+  }
+
+  protected void exportTable(SqoopOptions options, String tableName)
+      throws ExportException, IOException {
+    // Resolve table metadata and serialize TableSchema into Configuration.
+    String jarFile = codeGenerator.generateORM(options, tableName);
 
     ExportJobContext context = new ExportJobContext(tableName, jarFile,
         options);
+    context.setConnManager(manager);
+
     if (options.getUpdateKeyCol() != null) {
+      resolveExportFileLayout(options);
       if (options.getUpdateMode() == UpdateMode.UpdateOnly) {
         // UPDATE-based export.
         manager.updateTable(context);
@@ -74,10 +200,12 @@ public class ExportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
       }
     } else if (options.getCall() != null) {
       // Stored procedure-based export.
-        manager.callTable(context);
+      resolveExportFileLayout(options);
+      manager.callTable(context);
     } else {
-      // INSERT-based export.
-      manager.exportTable(context);
+      // INSERT-based export routed to ParquetExportJob or OrcExportJob.
+      JdbcExportJob exportJob = createExportJob(options, context);
+      exportJob.runExport();
     }
   }
 
@@ -178,6 +306,7 @@ public class ExportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
          .withLongOpt(CALL_ARG)
          .create());
 
+    addFileLayoutOptions(exportOpts);
     addValidationOpts(exportOpts);
 
     return exportOpts;
@@ -196,18 +325,17 @@ public class ExportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     // Used when sending data to a direct-mode export.
     toolOptions.addUniqueOptions(getOutputFormatOptions());
 
-    // get common codegen opts.
+    // get common codegen opts (retained as harmless no-op compatibility options).
     RelatedOptions codeGenOpts = getCodeGenOpts(false);
 
-    // add export-specific codegen opts:
+    // add export-specific legacy codegen opts:
     codeGenOpts.addOption(OptionBuilder.withArgName("file")
         .hasArg()
-        .withDescription("Disable code generation; use specified jar")
+        .withDescription("Disable code generation; use specified jar (legacy no-op)")
         .withLongOpt(JAR_FILE_NAME_ARG)
         .create());
 
     toolOptions.addUniqueOptions(codeGenOpts);
-    toolOptions.addUniqueOptions(getHCatalogOptions());
   }
 
   @Override
@@ -279,12 +407,15 @@ public class ExportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
           out.setCall(in.getOptionValue(CALL_ARG));
       }
 
+      this.fileLayoutExplicitlySet = in.hasOption(FMT_PARQUETFILE_ARG)
+          || in.hasOption(FMT_ORCFILE_ARG);
+      applyFileLayoutOptions(in, out);
+
       applyValidationOptions(in, out);
       applyNewUpdateOptions(in, out);
       applyInputFormatOptions(in, out);
       applyOutputFormatOptions(in, out);
       applyCodeGenOptions(in, out, false);
-      applyHCatalogOptions(in, out);
     } catch (NumberFormatException nfe) {
       throw new InvalidOptionsException("Error: expected numeric argument.\n"
           + "Try --help for usage.");
@@ -301,23 +432,10 @@ public class ExportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
       throw new InvalidOptionsException(
           "Export requires a --table or a --call argument."
           + HELP_STR);
-    } else if (options.getExportDir() == null
-      && options.getHCatTableName() == null) {
+    } else if (options.getExportDir() == null) {
       throw new InvalidOptionsException(
-          "Export requires an --export-dir argument or "
-          + "--hcatalog-table argument."
+          "Export requires an --export-dir argument."
           + HELP_STR);
-    } else if (options.getExistingJarName() != null
-        && options.getClassName() == null) {
-      throw new InvalidOptionsException("Jar specified with --jar-file, but no "
-          + "class specified with --class-name." + HELP_STR);
-    } else if (options.getExistingJarName() != null
-        && options.getUpdateKeyCol() != null) {
-      // We need to regenerate the class with the output column order set
-      // correctly for the update-based export. So we can't use a premade
-      // class.
-      throw new InvalidOptionsException("Jar cannot be specified with "
-          + "--jar-file when export is running in update mode.");
     } else if (options.getStagingTableName() != null
         && options.getUpdateKeyCol() != null) {
       // Staging table may not be used when export is running in update mode
@@ -378,7 +496,6 @@ public class ExportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     validateOutputFormatOptions(options);
     validateCommonOptions(options);
     validateCodeGenOptions(options);
-    validateHCatalogOptions(options);
     vaildateDirectExportOptions(options);
   }
 

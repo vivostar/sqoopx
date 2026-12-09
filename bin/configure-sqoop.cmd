@@ -180,9 +180,9 @@ if "%ZOOCFGDIR%" NEQ "" (
 
 call :add_dir_to_classpath %SQOOP_CONF_DIR%
 
-:: If there's a build subdir, use Ivy-retrieved dependencies too.
-if exist "%SQOOP_HOME%\build\ivy\lib\sqoop" (
-  call :add_dir_to_classpath %SQOOP_HOME%\build\ivy\lib\sqoop
+:: If there's a build subdir, use Maven-retrieved dependencies too.
+if exist "%SQOOP_HOME%\build\lib" (
+  call :add_dir_to_classpath %SQOOP_HOME%\build\lib\common
 )
 
 set HADOOP_CLASSPATH=%SQOOP_CLASSPATH%;%HADOOP_CLASSPATH%

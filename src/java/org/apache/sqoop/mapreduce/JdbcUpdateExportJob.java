@@ -21,42 +21,42 @@ package org.apache.sqoop.mapreduce;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.StringTokenizer;
+
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.apache.hadoop.io.DefaultStringifier;
-import org.apache.hadoop.io.MapWritable;
-import org.apache.hadoop.io.Text;
+import org.apache.hadoop.io.NullWritable;
 import org.apache.hadoop.mapreduce.InputFormat;
 import org.apache.hadoop.mapreduce.Job;
 import org.apache.hadoop.mapreduce.Mapper;
 import org.apache.hadoop.mapreduce.OutputFormat;
-import org.apache.sqoop.mapreduce.ExportJobBase.FileType;
-import org.apache.sqoop.mapreduce.hcat.SqoopHCatUtilities;
-import parquet.avro.AvroParquetInputFormat;
+import org.apache.orc.mapreduce.OrcInputFormat;
+import org.apache.parquet.hadoop.example.ExampleInputFormat;
+import org.apache.sqoop.lib.GenericSqoopRecord;
+import org.apache.sqoop.mapreduce.orc.OrcExportMapper;
+import org.apache.sqoop.mapreduce.parquet.ParquetExportMapper;
 
+import com.cloudera.sqoop.SqoopOptions;
+import com.cloudera.sqoop.config.ConfigurationHelper;
 import com.cloudera.sqoop.manager.ConnManager;
 import com.cloudera.sqoop.manager.ExportJobContext;
 import com.cloudera.sqoop.mapreduce.ExportJobBase;
 import com.cloudera.sqoop.mapreduce.db.DBConfiguration;
 import com.cloudera.sqoop.mapreduce.db.DBOutputFormat;
-import org.apache.sqoop.util.FileSystemUtil;
 
 /**
- * Run an update-based export using JDBC (JDBC-based UpdateOutputFormat).
+ * Run an update-based export using JDBC (JDBC-based UpdateOutputFormat) with
+ * schema-driven GenericSqoopRecord.
  */
 public class JdbcUpdateExportJob extends ExportJobBase {
 
-  // Fix For Issue [SQOOP-2846]
   private FileType fileType;
   public static final Log LOG = LogFactory.getLog(
       JdbcUpdateExportJob.class.getName());
 
   /**
-   * Return an instance of the UpdateOutputFormat class object loaded
-   * from the shim jar.
+   * Return an instance of the UpdateOutputFormat class object.
    */
   private static Class<? extends OutputFormat> getUpdateOutputFormat()
        throws IOException {
@@ -75,23 +75,28 @@ public class JdbcUpdateExportJob extends ExportJobBase {
     super(ctxt, mapperClass, inputFormatClass, outputFormatClass);
   }
 
-  // Fix For Issue [SQOOP-2846]
   @Override
   protected Class<? extends Mapper> getMapperClass() {
-    if (isHCatJob) {
-      return SqoopHCatUtilities.getExportMapperClass();
+    if (this.mapperClass != null) {
+      return this.mapperClass;
     }
-    switch (fileType) {
-    case SEQUENCE_FILE:
-      return SequenceFileExportMapper.class;
-    case AVRO_DATA_FILE:
-      return AvroExportMapper.class;
-    case PARQUET_FILE:
+    if (fileType == FileType.PARQUET_FILE
+        || (options != null && options.getFileLayout() == SqoopOptions.FileLayout.ParquetFile)) {
       return ParquetExportMapper.class;
-    case UNKNOWN:
-    default:
-      return TextExportMapper.class;
     }
+    if (options != null && options.getFileLayout() == SqoopOptions.FileLayout.OrcFile) {
+      return OrcExportMapper.class;
+    }
+    return ParquetExportMapper.class;
+  }
+
+  @Override
+  protected void configureMapper(Job job, String tableName,
+      String tableClassName) throws ClassNotFoundException, IOException {
+    job.setMapperClass(getMapperClass());
+    ConfigurationHelper.setJobMapSpeculativeExecution(job, false);
+    job.setMapOutputKeyClass(GenericSqoopRecord.class);
+    job.setMapOutputValueClass(NullWritable.class);
   }
 
   @Override
@@ -137,7 +142,7 @@ public class JdbcUpdateExportJob extends ExportJobBase {
         if (nextUpdateKey.length() > 0) {
           updateKeys.add(nextUpdateKey);
           updateKeysUppercase.add(nextUpdateKey.toUpperCase());
-        }  else {
+        } else {
           throw new RuntimeException("Invalid update key column value specified"
               + ": '" + updateKeyColumns + "'");
         }
@@ -158,72 +163,40 @@ public class JdbcUpdateExportJob extends ExportJobBase {
       DBOutputFormat.setOutput(job, mgr.escapeTableName(tableName), mgr.escapeColNames(outColNames));
 
       job.setOutputFormatClass(getOutputFormatClass());
-      job.getConfiguration().set(SQOOP_EXPORT_TABLE_CLASS_KEY, tableClassName);
+      new DBConfiguration(job.getConfiguration())
+          .setInputClass(GenericSqoopRecord.class);
+      job.getConfiguration().set(SQOOP_EXPORT_TABLE_CLASS_KEY,
+          GenericSqoopRecord.class.getName());
       job.getConfiguration().set(SQOOP_EXPORT_UPDATE_COL_KEY, updateKeyColumns);
     } catch (ClassNotFoundException cnfe) {
       throw new IOException("Could not load OutputFormat", cnfe);
     }
   }
 
-  // Fix For Issue [SQOOP-2846]
   @Override
   protected void configureInputFormat(Job job, String tableName, String tableClassName,
       String splitByCol)
-          throws ClassNotFoundException, IOException
-  {
+      throws ClassNotFoundException, IOException {
 
     fileType = getInputFileType();
 
     super.configureInputFormat(job, tableName, tableClassName, splitByCol);
-
-    if (isHCatJob) {
-      SqoopHCatUtilities.configureExportInputFormat(options, job, context.getConnManager(),
-          tableName,
-          job.getConfiguration());
-      return;
-    } else if (fileType == FileType.AVRO_DATA_FILE) {
-      LOG.debug("Configuring for Avro export");
-      configureGenericRecordExportInputFormat(job, tableName);
-    } else if (fileType == FileType.PARQUET_FILE) {
-      LOG.debug("Configuring for Parquet export");
-      configureGenericRecordExportInputFormat(job, tableName);
-    }
+    new DBConfiguration(job.getConfiguration())
+        .setInputClass(GenericSqoopRecord.class);
   }
 
-  // Fix For Issue [SQOOP-2846]
-  private void configureGenericRecordExportInputFormat(Job job, String tableName)
-      throws IOException
-  {
-    ConnManager connManager = context.getConnManager();
-    Map<String, Integer> columnTypeInts;
-    if (options.getCall() == null) {
-      columnTypeInts = connManager.getColumnTypes(tableName, options.getSqlQuery());
-    } else {
-      columnTypeInts = connManager.getColumnTypesForProcedure(options.getCall());
-    }
-    MapWritable columnTypes = new MapWritable();
-    for (Map.Entry<String, Integer> e : columnTypeInts.entrySet()) {
-      Text columnName = new Text(e.getKey());
-      Text columnText = new Text(connManager.toJavaType(tableName, e.getKey(), e.getValue()));
-      columnTypes.put(columnName, columnText);
-    }
-    DefaultStringifier.store(job.getConfiguration(), columnTypes,
-        AvroExportMapper.AVRO_COLUMN_TYPES_MAP);
-  }
-
-  // Fix For Issue [SQOOP-2846]
   @Override
   protected Class<? extends InputFormat> getInputFormatClass() throws ClassNotFoundException {
-    if (isHCatJob) {
-      return SqoopHCatUtilities.getInputFormatClass();
+    if (this.inputFormatClass != null) {
+      return this.inputFormatClass;
     }
-    switch (fileType) {
-    case AVRO_DATA_FILE:
-      return AvroInputFormat.class;
-    case PARQUET_FILE:
-      return AvroParquetInputFormat.class;
-    default:
-      return super.getInputFormatClass();
+    if (fileType == FileType.PARQUET_FILE
+        || (options != null && options.getFileLayout() == SqoopOptions.FileLayout.ParquetFile)) {
+      return ExampleInputFormat.class;
     }
+    if (options != null && options.getFileLayout() == SqoopOptions.FileLayout.OrcFile) {
+      return OrcInputFormat.class;
+    }
+    return super.getInputFormatClass();
   }
 }

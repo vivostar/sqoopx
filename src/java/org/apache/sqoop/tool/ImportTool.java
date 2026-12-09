@@ -32,31 +32,26 @@ import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.OptionBuilder;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.util.StringUtils;
-import org.apache.sqoop.avro.AvroSchemaMismatchException;
+import org.apache.sqoop.mapreduce.DataDrivenImportJob;
+import org.apache.sqoop.mapreduce.orc.OrcImportJob;
+import org.apache.sqoop.mapreduce.parquet.ParquetImportJob;
 
 import com.cloudera.sqoop.SqoopOptions;
 import com.cloudera.sqoop.SqoopOptions.InvalidOptionsException;
 import com.cloudera.sqoop.cli.RelatedOptions;
 import com.cloudera.sqoop.cli.ToolOptions;
-import com.cloudera.sqoop.hive.HiveImport;
 import com.cloudera.sqoop.manager.ImportJobContext;
-import com.cloudera.sqoop.mapreduce.MergeJob;
 import com.cloudera.sqoop.metastore.JobData;
 import com.cloudera.sqoop.metastore.JobStorage;
 import com.cloudera.sqoop.metastore.JobStorageFactory;
-import com.cloudera.sqoop.orm.TableClassName;
 import com.cloudera.sqoop.util.AppendUtils;
-import com.cloudera.sqoop.util.ClassLoaderStack;
 import com.cloudera.sqoop.util.ImportException;
 
-import static org.apache.sqoop.manager.SupportedManagers.MYSQL;
-
 /**
- * Tool that performs database imports to HDFS.
+ * Tool that performs database imports to HDFS in Parquet or ORC format.
  */
 public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
 
@@ -73,9 +68,6 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
 
   // store check column type for incremental option
   private int checkColumnType;
-
-  // Set classloader for local job runner
-  private ClassLoader prevClassLoader = null;
 
   public ImportTool() {
     this("import", false);
@@ -103,34 +95,6 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
    */
   public List<String> getGeneratedJarFiles() {
     return this.codeGenerator.getGeneratedJarFiles();
-  }
-
-  /**
-   * If jars must be loaded into the local environment, do so here.
-   */
-  private void loadJars(Configuration conf, String ormJarFile,
-                        String tableClassName) throws IOException {
-
-    boolean isLocal = "local".equals(conf.get("mapreduce.jobtracker.address"))
-        || "local".equals(conf.get("mapred.job.tracker"));
-    if (isLocal) {
-      // If we're using the LocalJobRunner, then instead of using the compiled
-      // jar file as the job source, we're running in the current thread. Push
-      // on another classloader that loads from that jar in addition to
-      // everything currently on the classpath.
-      this.prevClassLoader = ClassLoaderStack.addJarFile(ormJarFile,
-          tableClassName);
-    }
-  }
-
-  /**
-   * If any classloader was invoked by loadJars, free it here.
-   */
-  private void unloadJars() {
-    if (null != this.prevClassLoader) {
-      // unload the special classloader for this jar.
-      ClassLoaderStack.setCurrentClassLoader(this.prevClassLoader);
-    }
   }
 
   /**
@@ -434,75 +398,67 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
   }
 
   /**
-   * Merge HDFS output directories
+   * Create the MapReduce import job matching the requested FileLayout.
    */
-  protected void lastModifiedMerge(SqoopOptions options, ImportJobContext context) throws IOException {
-    if (context.getDestination() == null) {
-      return;
+  protected DataDrivenImportJob createImportJob(SqoopOptions options,
+      ImportJobContext context) {
+    SqoopOptions.FileLayout layout = options.getFileLayout();
+    if (layout == SqoopOptions.FileLayout.ParquetFile) {
+      return new ParquetImportJob(options, context.getInputFormat(), context);
+    } else if (layout == SqoopOptions.FileLayout.OrcFile) {
+      return new OrcImportJob(options, context.getInputFormat(), context);
+    } else {
+      return new DataDrivenImportJob(options, context.getInputFormat(), context);
+    }
+  }
+
+  /**
+   * Dispatch and execute the import MapReduce job based on options.getFileLayout().
+   */
+  protected void runImport(SqoopOptions options, ImportJobContext context)
+      throws IOException, ImportException {
+    context.setConnManager(manager);
+
+    String tableName = context.getTableName();
+    String splitCol = options.getSplitByCol();
+    if (splitCol == null && tableName != null) {
+      splitCol = manager.getPrimaryKey(tableName);
     }
 
-    Path userDestDir = getOutputPath(options, context.getTableName(), false);
-    FileSystem fs = userDestDir.getFileSystem(options.getConf());
-    if (fs.exists(context.getDestination())) {
-      LOG.info("Final destination exists, will run merge job.");
-      if (fs.exists(userDestDir)) {
-        String tableClassName = null;
-        if (!context.getConnManager().isORMFacilitySelfManaged()) {
-          tableClassName =
-              new TableClassName(options).getClassForTable(context.getTableName());
-        }
-        Path destDir = getOutputPath(options, context.getTableName());
-        options.setExistingJarName(context.getJarFile());
-        options.setClassName(tableClassName);
-        options.setMergeOldPath(userDestDir.toString());
-        options.setMergeNewPath(context.getDestination().toString());
-        // Merge to temporary directory so that original directory remains intact.
-        options.setTargetDir(destDir.toString());
-
-        // Local job tracker needs jars in the classpath.
-        loadJars(options.getConf(), context.getJarFile(), context.getTableName());
-
-        MergeJob mergeJob = new MergeJob(options);
-        if (mergeJob.runMergeJob()) {
-          // Rename destination directory to proper location.
-          Path tmpDir = getOutputPath(options, context.getTableName());
-          fs.rename(userDestDir, tmpDir);
-          fs.rename(destDir, userDestDir);
-          fs.delete(tmpDir, true);
-        } else {
-          LOG.error("Merge MapReduce job failed!");
-        }
-
-        unloadJars();
+    if (splitCol == null && options.getNumMappers() > 1) {
+      if (tableName != null && options.getAutoResetToOneMapper()) {
+        LOG.warn("Split by column not provided or cannot be inferred. Resetting to one mapper.");
+        options.setNumMappers(1);
       } else {
-        // Create parent directory(ies), otherwise fs.rename would fail
-        if(!fs.exists(userDestDir.getParent())) {
-          fs.mkdirs(userDestDir.getParent());
-        }
-
-        // And finally move the data
-        LOG.info("Moving data from temporary directory " + context.getDestination() + " to final destination " + userDestDir);
-        if(!fs.rename(context.getDestination(), userDestDir)) {
-          throw new RuntimeException("Couldn't move data from temporary directory " + context.getDestination() + " to final destination " + userDestDir);
-        }
+        throw new ImportException("No split-by column found for "
+            + (tableName != null ? "table " + tableName : "query")
+            + ". Please specify one with --split-by or perform a sequential import with '-m 1'.");
       }
     }
+
+    if (tableName == null && splitCol == null) {
+      String boundaryQuery = options.getBoundaryQuery();
+      if (boundaryQuery != null && !boundaryQuery.isEmpty()) {
+        throw new ImportException("Using a boundary query for a query based import "
+            + "requires specifying the split by column using --split-by.");
+      }
+    }
+
+    DataDrivenImportJob importer = createImportJob(options, context);
+    importer.runImport(tableName, context.getJarFile(), splitCol, options.getConf());
   }
 
   /**
    * Import a table or query.
    * @return true if an import was performed, false otherwise.
    */
-  protected boolean importTable(SqoopOptions options, String tableName,
-      HiveImport hiveImport) throws IOException, ImportException {
-    String jarFile = null;
-
-    // Generate the ORM code for the tables.
-    jarFile = codeGenerator.generateORM(options, tableName);
+  protected boolean importTable(SqoopOptions options, String tableName)
+      throws IOException, ImportException {
+    // Resolve table/query metadata and serialize TableSchema into Configuration.
+    String jarFile = codeGenerator.generateORM(options, tableName);
 
     Path outputPath = getOutputPath(options, tableName);
 
-    // Do the actual import.
     ImportJobContext context = new ImportJobContext(tableName, jarFile,
         options, outputPath);
 
@@ -516,26 +472,11 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
       deleteTargetDir(context);
     }
 
-    if (null != tableName) {
-      manager.importTable(context);
-    } else {
-      manager.importQuery(context);
-    }
+    runImport(options, context);
 
     if (options.isAppendMode()) {
       AppendUtils app = new AppendUtils(context);
       app.append();
-    } else if (options.getIncrementalMode() == SqoopOptions.IncrementalMode.DateLastModified) {
-      lastModifiedMerge(options, context);
-    }
-
-    // If the user wants this table to be in Hive, perform that post-load.
-    if (options.doHiveImport()) {
-      // For Parquet file, the import action will create hive table directly via
-      // kite. So there is no need to do hive import as a post step again.
-      if (options.getFileLayout() != SqoopOptions.FileLayout.ParquetFile) {
-        hiveImport.importTable(tableName, options.getHiveTableName(), false);
-      }
     }
 
     saveIncrementalState(options);
@@ -603,8 +544,6 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
   @Override
   /** {@inheritDoc} */
   public int run(SqoopOptions options) {
-    HiveImport hiveImport = null;
-
     if (allTables) {
       // We got into this method, but we should be in a subclass.
       // (This method only handles a single table)
@@ -620,14 +559,10 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     codeGenerator.setManager(manager);
 
     try {
-      if (options.doHiveImport()) {
-        hiveImport = new HiveImport(options, manager, options.getConf(), false);
-      }
-
       // Import a single table (or query) the user specified.
-      importTable(options, options.getTableName(), hiveImport);
+      importTable(options, options.getTableName());
     } catch (IllegalArgumentException iea) {
-        LOG.error(IMPORT_FAILED_ERROR_MSG + iea.getMessage());
+      LOG.error(IMPORT_FAILED_ERROR_MSG + iea.getMessage());
       rethrowIfRequired(options, iea);
       return 1;
     } catch (IOException ioe) {
@@ -637,10 +572,6 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     } catch (ImportException ie) {
       LOG.error(IMPORT_FAILED_ERROR_MSG + ie.toString());
       rethrowIfRequired(options, ie);
-      return 1;
-    } catch (AvroSchemaMismatchException e) {
-      LOG.error(IMPORT_FAILED_ERROR_MSG, e);
-      rethrowIfRequired(options, e);
       return 1;
     } finally {
       destroy(options);
@@ -726,22 +657,6 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
         .hasArg().withDescription("HDFS parent for table destination")
         .withLongOpt(WAREHOUSE_DIR_ARG)
         .create());
-    importOpts.addOption(OptionBuilder
-        .withDescription("Imports data to SequenceFiles")
-        .withLongOpt(FMT_SEQUENCEFILE_ARG)
-        .create());
-    importOpts.addOption(OptionBuilder
-        .withDescription("Imports data as plain text (default)")
-        .withLongOpt(FMT_TEXTFILE_ARG)
-        .create());
-    importOpts.addOption(OptionBuilder
-        .withDescription("Imports data to Avro data files")
-        .withLongOpt(FMT_AVRODATAFILE_ARG)
-        .create());
-    importOpts.addOption(OptionBuilder
-        .withDescription("Imports data to Parquet files")
-        .withLongOpt(BaseSqoopTool.FMT_PARQUETFILE_ARG)
-        .create());
     importOpts.addOption(OptionBuilder.withArgName("n")
         .hasArg().withDescription("Use 'n' map tasks to import in parallel")
         .withLongOpt(NUM_MAPPERS_ARG)
@@ -816,24 +731,20 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
 
     toolOptions.addUniqueOptions(getCommonOptions());
     toolOptions.addUniqueOptions(getImportOptions());
+    toolOptions.addUniqueOptions(getImportFormatOptions());
     if (!allTables) {
       toolOptions.addUniqueOptions(getIncrementalOptions());
     }
     toolOptions.addUniqueOptions(getOutputFormatOptions());
     toolOptions.addUniqueOptions(getInputFormatOptions());
-    toolOptions.addUniqueOptions(getHiveOptions(true));
-    toolOptions.addUniqueOptions(getHBaseOptions());
-    toolOptions.addUniqueOptions(getHCatalogOptions());
-    toolOptions.addUniqueOptions(getHCatImportOnlyOptions());
-    toolOptions.addUniqueOptions(getAccumuloOptions());
 
-    // get common codegen opts.
+    // get common codegen opts (retained as harmless no-op compatibility options).
     RelatedOptions codeGenOpts = getCodeGenOpts(allTables);
 
-    // add import-specific codegen opts:
+    // add import-specific legacy codegen opts:
     codeGenOpts.addOption(OptionBuilder.withArgName("file")
         .hasArg()
-        .withDescription("Disable code generation; use specified jar")
+        .withDescription("Disable code generation; use specified jar (legacy no-op)")
         .withLongOpt(JAR_FILE_NAME_ARG)
         .create());
 
@@ -952,21 +863,7 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
         out.setWarehouseDir(in.getOptionValue(WAREHOUSE_DIR_ARG));
       }
 
-      if (in.hasOption(FMT_SEQUENCEFILE_ARG)) {
-        out.setFileLayout(SqoopOptions.FileLayout.SequenceFile);
-      }
-
-      if (in.hasOption(FMT_TEXTFILE_ARG)) {
-        out.setFileLayout(SqoopOptions.FileLayout.TextFile);
-      }
-
-      if (in.hasOption(FMT_AVRODATAFILE_ARG)) {
-        out.setFileLayout(SqoopOptions.FileLayout.AvroDataFile);
-      }
-
-      if (in.hasOption(FMT_PARQUETFILE_ARG)) {
-        out.setFileLayout(SqoopOptions.FileLayout.ParquetFile);
-      }
+      applyFileLayoutOptions(in, out);
 
       if (in.hasOption(NUM_MAPPERS_ARG)) {
         out.setNumMappers(Integer.parseInt(in.getOptionValue(NUM_MAPPERS_ARG)));
@@ -1012,13 +909,9 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
       }
 
       applyIncrementalOptions(in, out);
-      applyHiveOptions(in, out);
       applyOutputFormatOptions(in, out);
       applyInputFormatOptions(in, out);
       applyCodeGenOptions(in, out, allTables);
-      applyHBaseOptions(in, out);
-      applyHCatalogOptions(in, out);
-      applyAccumuloOptions(in, out);
 
     } catch (NumberFormatException nfe) {
       throw new InvalidOptionsException("Error: expected numeric argument.\n"
@@ -1031,103 +924,67 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
    * @param options the configured SqoopOptions to check
    */
   protected void validateImportOptions(SqoopOptions options)
-	      throws InvalidOptionsException {
-	    if (!allTables && options.getTableName() == null
-	        && options.getSqlQuery() == null) {
-	      throw new InvalidOptionsException(
-	          "--table or --" + SQL_QUERY_ARG + " is required for import. "
-	              + "(Or use sqoop import-all-tables.)"
-	              + HELP_STR);
-	    } else if (options.getExistingJarName() != null
-	        && options.getClassName() == null) {
-	      throw new InvalidOptionsException("Jar specified with --jar-file, but no "
-	          + "class specified with --class-name." + HELP_STR);
-	    } else if (options.getTargetDir() != null
-	        && options.getWarehouseDir() != null) {
-	      throw new InvalidOptionsException(
-	          "--target-dir with --warehouse-dir are incompatible options."
-	              + HELP_STR);
-	    } else if (options.getTableName() != null
-	        && options.getSqlQuery() != null) {
-	      throw new InvalidOptionsException(
-	          "Cannot specify --" + SQL_QUERY_ARG + " and --table together."
-	              + HELP_STR);
-	    } else if (options.getSqlQuery() != null
-	        && options.getTargetDir() == null
-	        && options.getHBaseTable() == null
-	        && options.getHCatTableName() == null
-	        && options.getAccumuloTable() == null) {
-	      throw new InvalidOptionsException(
-	          "Must specify destination with --target-dir. "
-	              + HELP_STR);
-	    } else if (options.getSqlQuery() != null && options.doHiveImport()
-	        && options.getHiveTableName() == null) {
-	      throw new InvalidOptionsException(
-	          "When importing a query to Hive, you must specify --"
-	              + HIVE_TABLE_ARG + "." + HELP_STR);
-	    } else if (options.getSqlQuery() != null && options.getNumMappers() > 1
-	        && options.getSplitByCol() == null) {
-	      throw new InvalidOptionsException(
-	          "When importing query results in parallel, you must specify --"
-	              + SPLIT_BY_ARG + "." + HELP_STR);
-	    } else if (options.isDirect()) {
-	      validateDirectImportOptions(options);
-	    } else if (allTables && options.isValidationEnabled()) {
-	      throw new InvalidOptionsException("Validation is not supported for "
-	          + "all tables but single table only.");
-	    } else if (options.getSqlQuery() != null && options.isValidationEnabled()) {
-	      throw new InvalidOptionsException("Validation is not supported for "
-	          + "free from query but single table only.");
-	    } else if (options.getWhereClause() != null
-	        && options.isValidationEnabled()) {
-	      throw new InvalidOptionsException("Validation is not supported for "
-	          + "where clause but single table only.");
-	    } else if (options.getIncrementalMode()
-	        != SqoopOptions.IncrementalMode.None && options.isValidationEnabled()) {
-	      throw new InvalidOptionsException("Validation is not supported for "
-	          + "incremental imports but single table only.");
-	    } else if ((options.getTargetDir() != null
-	        || options.getWarehouseDir() != null)
-	        && options.getHCatTableName() != null) {
-	      throw new InvalidOptionsException("--hcatalog-table cannot be used "
-	          + " --warehouse-dir or --target-dir options");
-	    } else if (options.isDeleteMode() && options.isAppendMode()) {
-	      throw new InvalidOptionsException("--append and --delete-target-dir can"
-	          + " not be used together.");
-	    } else if (options.isDeleteMode() && options.getIncrementalMode()
-	        != SqoopOptions.IncrementalMode.None) {
-	      throw new InvalidOptionsException("--delete-target-dir can not be used"
-	          + " with incremental imports.");
-	    } else if (options.getAutoResetToOneMapper()
-	        && (options.getSplitByCol() != null)) {
-	      throw new InvalidOptionsException("--autoreset-to-one-mapper and"
-	          + " --split-by cannot be used together.");
-	    }
-	  }
+      throws InvalidOptionsException {
+    if (!allTables && options.getTableName() == null
+        && options.getSqlQuery() == null) {
+      throw new InvalidOptionsException(
+          "--table or --" + SQL_QUERY_ARG + " is required for import. "
+              + "(Or use sqoop import-all-tables.)"
+              + HELP_STR);
+    } else if (options.getTargetDir() != null
+        && options.getWarehouseDir() != null) {
+      throw new InvalidOptionsException(
+          "--target-dir with --warehouse-dir are incompatible options."
+              + HELP_STR);
+    } else if (options.getTableName() != null
+        && options.getSqlQuery() != null) {
+      throw new InvalidOptionsException(
+          "Cannot specify --" + SQL_QUERY_ARG + " and --table together."
+              + HELP_STR);
+    } else if (options.getSqlQuery() != null
+        && options.getTargetDir() == null) {
+      throw new InvalidOptionsException(
+          "Must specify destination with --target-dir. "
+              + HELP_STR);
+    } else if (options.getSqlQuery() != null && options.getNumMappers() > 1
+        && options.getSplitByCol() == null) {
+      throw new InvalidOptionsException(
+          "When importing query results in parallel, you must specify --"
+              + SPLIT_BY_ARG + "." + HELP_STR);
+    } else if (options.isDirect()) {
+      validateDirectImportOptions(options);
+    } else if (allTables && options.isValidationEnabled()) {
+      throw new InvalidOptionsException("Validation is not supported for "
+          + "all tables but single table only.");
+    } else if (options.getSqlQuery() != null && options.isValidationEnabled()) {
+      throw new InvalidOptionsException("Validation is not supported for "
+          + "free from query but single table only.");
+    } else if (options.getWhereClause() != null
+        && options.isValidationEnabled()) {
+      throw new InvalidOptionsException("Validation is not supported for "
+          + "where clause but single table only.");
+    } else if (options.getIncrementalMode()
+        != SqoopOptions.IncrementalMode.None && options.isValidationEnabled()) {
+      throw new InvalidOptionsException("Validation is not supported for "
+          + "incremental imports but single table only.");
+    } else if (options.isDeleteMode() && options.isAppendMode()) {
+      throw new InvalidOptionsException("--append and --delete-target-dir can"
+          + " not be used together.");
+    } else if (options.isDeleteMode() && options.getIncrementalMode()
+        != SqoopOptions.IncrementalMode.None) {
+      throw new InvalidOptionsException("--delete-target-dir can not be used"
+          + " with incremental imports.");
+    } else if (options.getAutoResetToOneMapper()
+        && (options.getSplitByCol() != null)) {
+      throw new InvalidOptionsException("--autoreset-to-one-mapper and"
+          + " --split-by cannot be used together.");
+    }
+  }
 
-	  void validateDirectImportOptions(SqoopOptions options) throws InvalidOptionsException {
-	    validateDirectMysqlOptions(options);
-	    validateDirectDropHiveDelimOption(options);
-	    validateHasDirectConnectorOption(options);
-	  }
+  void validateDirectImportOptions(SqoopOptions options) throws InvalidOptionsException {
+    validateHasDirectConnectorOption(options);
+  }
 
-	  void validateDirectDropHiveDelimOption(SqoopOptions options) throws InvalidOptionsException {
-	    if (options.doHiveDropDelims()) {
-	      throw new InvalidOptionsException(
-	          "Direct import currently do not support dropping hive delimiters,"
-	              + " please remove parameter --hive-drop-import-delims.");
-	    }
-	  }
-
-	  void validateDirectMysqlOptions(SqoopOptions options) throws InvalidOptionsException {
-	    if (options.getFileLayout() != SqoopOptions.FileLayout.TextFile
-	        && MYSQL.isTheManagerTypeOf(options)) {
-	      throw new InvalidOptionsException(
-	          "MySQL direct import currently supports only text output format. "
-	              + "Parameters --as-sequencefile --as-avrodatafile and --as-parquetfile are not "
-	              + "supported with --direct params in MySQL case.");
-	    }
-	  }
   /**
    * Validate the incremental import options.
    */
@@ -1146,13 +1003,6 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
           "You must specify an incremental import mode with --"
           + INCREMENT_TYPE_ARG + ". " + HELP_STR);
     }
-
-    if (options.getIncrementalMode() == SqoopOptions.IncrementalMode.DateLastModified
-        && options.getFileLayout() == SqoopOptions.FileLayout.AvroDataFile) {
-      throw new InvalidOptionsException("--"
-          + INCREMENT_TYPE_ARG + " lastmodified cannot be used in conjunction with --"
-          + FMT_AVRODATAFILE_ARG + "." + HELP_STR);
-    }
   }
 
   @Override
@@ -1161,7 +1011,7 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
       throws InvalidOptionsException {
 
     // If extraArguments is full, check for '--' followed by args for
-    // mysqldump or other commands we rely on.
+    // subprograms we rely on.
     options.setExtraArgs(getSubcommandArgs(extraArguments));
     int dashPos = getDashPosition(extraArguments);
 
@@ -1174,10 +1024,6 @@ public class ImportTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     validateCommonOptions(options);
     validateCodeGenOptions(options);
     validateOutputFormatOptions(options);
-    validateHBaseOptions(options);
-    validateHiveOptions(options);
-    validateHCatalogOptions(options);
-    validateAccumuloOptions(options);
   }
 }
 

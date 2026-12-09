@@ -20,9 +20,7 @@
   limitations under the License.
 -->
 
-<project name="sqoop" default="jar-all"
-    xmlns:artifact="urn:maven-artifact-ant"
-    xmlns:ivy="antlib:org.apache.ivy.ant">
+<project name="sqoop" default="jar-all">
 
   <!-- load ant-contrib tasks to get the "if" task. -->
   <taskdef resource="net/sf/antcontrib/antcontrib.properties">
@@ -41,10 +39,8 @@
   <property name="name" value="sqoop" />
   <property name="Name" value="Sqoop" />
   <property name="version" value="1.4.7" />
-
-  <!-- Ivy library properties -->
-  <property name="ivy.dir" location="${basedir}/ivy" />
-  <loadproperties srcfile="${ivy.dir}/libraries.properties"/>
+  <property name="hadoop.version" value="3.3.6" />
+  <property name="aspectj.version" value="1.7.4" />
 
   <!-- The last version released. -->
   <property name="oldversion" value="1.4.6" />
@@ -115,11 +111,11 @@
   <property name="src.tar.file" location="${build.dir}/${src.artifact.name}.tar.gz" />
 
   <!-- compilation -->
-  <property name="targetJavaVersion" value="1.7" />
-  <property name="sourceJavaVersion" value="1.7" />
+  <property name="targetJavaVersion" value="1.8" />
+  <property name="sourceJavaVersion" value="1.8" />
   <property name="javac.deprecation" value="off"/>
   <property name="javac.debug" value="on"/>
-  <property name="build.encoding" value="ISO-8859-1"/>
+  <property name="build.encoding" value="UTF-8"/>
 
   <!-- testing with JUnit -->
   <property name="test.junit.output.format" value="plain"/>
@@ -134,15 +130,6 @@
       value="${findbugs.out.dir}/report.html" />
   <property name="findbugs.excludes"
       location="${test.dir}/findbugsExcludeFile.xml" />
-
-  <!-- maven -->
-  <property name="mvn.build.dir" value="${build.dir}/m2" />
-  <property name="mvn.repo" value="snapshots" />
-  <property name="mvn.repo.id" value="cloudera.${mvn.repo}.repo" />
-  <property name="mvn.deploy.url"
-      value="https://repository.cloudera.com/content/repositories/${mvn.repo}"/>
-  <property name="sqoop.pom" value="${mvn.build.dir}/sqoop.pom" />
-  <property name="sqooptest.pom" value="${mvn.build.dir}/sqoop-test.pom" />
 
   <!-- code coverage -->
   <property name="cobertura.dir" value="${build.dir}/cobertura" />
@@ -167,24 +154,9 @@
     -->
   <property name="sqoop.thirdparty.lib.dir" value="" />
 
-  <!-- Ivy-based dependency resolution -->
-  <property name="ivysettings.xml" location="${ivy.dir}/ivysettings.xml"/>
-  <property name="ivy.jar" location="${lib.dir}/ivy-${ivy.version}.jar"/>
-  <property name="ivy_repo_url"
-  value="https://repo.maven.apache.org/maven2/org/apache/ivy/ivy/${ivy.version}/ivy-${ivy.version}.jar" />
-  <property name="mvn_repo_url"
-  value="https://repo.maven.apache.org/maven2/org/apache/maven/maven-ant-tasks/${mvn.version}/maven-ant-tasks-${mvn.version}.jar"/>
-  <property name="mvn.jar"
-      location="${build.dir}/maven-ant-tasks-${mvn.version}.jar" />
-  <property name="build.ivy.dir" location="${build.dir}/ivy" />
-  <property name="build.ivy.lib.dir" location="${build.ivy.dir}/lib" />
-  <property name="build.ivy.report.dir" location="${build.ivy.dir}/report" />
-  <property name="redist.ivy.lib.dir"
-      location="${build.ivy.lib.dir}/${name}/redist"/>
-
-  <!--this is the naming policy for artifacts we want pulled down-->
-  <property name="ivy.artifact.retrieve.pattern"
-      value="${name}/[conf]/[artifact]-[revision](-[classifier]).[ext]"/>
+  <!-- Maven-managed dependency directories -->
+  <property name="build.deps.dir" location="${build.dir}/lib" />
+  <property name="redist.lib.dir" location="${build.deps.dir}/redist" />
 
   <!--test related properties -->
   <property name="sqoop.test.oracle.connectstring" value="jdbc:oracle:thin:@//localhost/xe"/>
@@ -277,45 +249,45 @@
     </else>
   </if>
 
-  <!-- Sqoop classpaths mapped to Maven downloaded dependencies in build/ivy/lib/sqoop -->
+  <!-- Sqoop classpaths mapped to Maven downloaded dependencies in build/lib -->
   <path id="sqoop.hadoop.classpath">
-    <fileset dir="${build.ivy.lib.dir}/${name}/common" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/common" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
   </path>
   <path id="sqoop.common.classpath">
-    <fileset dir="${build.ivy.lib.dir}/${name}/common" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/common" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
   </path>
   <path id="sqoop.hadooptest.classpath">
-    <fileset dir="${build.ivy.lib.dir}/${name}/test" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/test" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
-    <fileset dir="${build.ivy.lib.dir}/${name}/common" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/common" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
   </path>
   <path id="sqoop.test.classpath">
-    <fileset dir="${build.ivy.lib.dir}/${name}/test" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/test" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
-    <fileset dir="${build.ivy.lib.dir}/${name}/common" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/common" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
   </path>
   <path id="sqoop.redist.classpath">
-    <fileset dir="${build.ivy.lib.dir}/${name}/redist" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/redist" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
   </path>
   <path id="sqoop.checkstyle.classpath">
-    <fileset dir="${build.ivy.lib.dir}/${name}/checkstyle" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/checkstyle" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
   </path>
   <path id="sqoop.releaseaudit.classpath">
-    <fileset dir="${build.ivy.lib.dir}/${name}/releaseaudit" erroronmissingdir="false">
+    <fileset dir="${build.deps.dir}/releaseaudit" erroronmissingdir="false">
       <include name="*.jar"/>
     </fileset>
   </path>
@@ -357,9 +329,7 @@
 
   <!-- "init" target used for setup purposes. -->
   <target name="init">
-    <!-- Path containing third-party libraries deployed directly with Sqoop.
-         This does not include anything that Ivy can retrieve for us.
-      -->
+    <!-- Path containing local build-tool libraries deployed directly with Sqoop. -->
     <path id="lib.path">
       <fileset dir="${lib.dir}">
         <include name="*.jar" />
@@ -400,7 +370,7 @@
 
   <!-- Compile core classes for the project -->
   <target name="compile"
-      depends="init, gen-version, ivy-retrieve-hadoop"
+      depends="init, gen-version, mvn-setup-classpaths"
       description="Compile core classes for the project">
     <!-- don't use an out-of-date instrumented build. -->
     <delete dir="${cobertura.class.dir}" />
@@ -435,7 +405,7 @@
   </target>
 
   <target name="compile-test"
-      depends="compile, ivy-retrieve-hadoop-test"
+      depends="compile, mvn-setup-classpaths"
       description="Compile test classes">
     <mkdir dir="${build.test.classes}" />
     <mkdir dir="${test.build.extraconf}"/>
@@ -454,7 +424,7 @@
   </target>
 
   <target name="compile-perf-test"
-      depends="compile, ivy-retrieve-hadoop-test"
+      depends="compile, mvn-setup-classpaths"
       description="Compile manual performance tests">
     <mkdir dir="${build.perftest.classes}" />
     <javac
@@ -534,7 +504,7 @@
   </target>
 
   <target name="package"
-      depends="jar-all,compile-all,docs,ivy-retrieve-redist,scripts"
+      depends="jar-all,compile-all,docs,mvn-setup-classpaths,scripts"
       description="Create a redistributable package">
 
     <mkdir dir="${dist.dir}"/>
@@ -569,10 +539,10 @@
       </fileset>
     </copy>
 
-    <!-- copy the dependency libraries from ivy into the output lib dir -->
+    <!-- copy the dependency libraries from Maven into the output lib dir -->
     <mkdir dir="${dist.dir}/lib"/>
     <copy todir="${dist.dir}/lib" includeEmptyDirs="false" flatten="true">
-      <fileset dir="${redist.ivy.lib.dir}">
+      <fileset dir="${redist.lib.dir}">
         <include name="**/*.jar" />
       </fileset>
     </copy>
@@ -580,7 +550,6 @@
     <copy todir="${dist.dir}/lib" includeEmptyDirs="false">
       <fileset dir="${lib.dir}">
         <include name="**/*" />
-        <exclude name="ivy*" />
       </fileset>
     </copy>
 
@@ -783,6 +752,7 @@
 
       <!-- enable asserts in tests -->
       <jvmarg value="-ea" />
+      <jvmarg value="-Dfile.encoding=${build.encoding}" />
 
       <jvmarg value="${remoteDebugJvmArgs}"/>
 
@@ -959,7 +929,7 @@
     </junit>
   </target>
 
-  <target name="releaseaudit" depends="package,ivy-retrieve-releaseaudit"
+  <target name="releaseaudit" depends="package,mvn-setup-classpaths"
       description="Audit license headers for release">
     <fail unless="rat.present"
         message="Failed to load class [${rat.reporting.classname}]." />
@@ -1028,42 +998,6 @@
     <echo message="Release audit report: ${build.dir}/rat.log" />
   </target>
 
-  <target name="mvn-prep" depends="init,ivy-resolve-test">
-    <!-- prepare for mvn tasks. -->
-
-    <!-- Download maven -->
-    <mkdir dir="${build.dir}" />
-    <get src="${mvn_repo_url}" dest="${mvn.jar}" usetimestamp="true" />
-
-    <!-- Register mvn tasks -->
-    <path id="mvn-ant-task.classpath" path="${mvn.jar}" />
-    <typedef resource="org/apache/maven/artifact/ant/antlib.xml"
-        uri="urn:maven-artifact-ant"
-        classpathref="mvn-ant-task.classpath"/>
-
-    <!-- generate our poms from our ivy files. -->
-    <mkdir dir="${mvn.build.dir}" />
-    <ivy:makepom ivyfile="ivy/sqoop.xml" pomfile="${sqoop.pom}"
-        settingsRef="${name}.ivy.settings">
-      <mapping conf="default" scope="compile" />
-      <mapping conf="runtime" scope="runtime" />
-    </ivy:makepom>
-    <ivy:makepom ivyfile="ivy/sqoop-test.xml" pomfile="${sqooptest.pom}"
-        settingsRef="${name}.ivy.settings">
-      <mapping conf="default" scope="compile" />
-      <mapping conf="runtime" scope="runtime" />
-    </ivy:makepom>
-
-    <!-- Change the version in the pom file to reflect our claimed version. -->
-    <replaceregexp>
-      <regexp pattern="&lt;version&gt;.*&lt;/version&gt;" />
-      <substitution expression="&lt;version&gt;${version}&lt;/version&gt;" />
-      <fileset dir="${mvn.build.dir}">
-        <include name="*.pom" />
-      </fileset>
-    </replaceregexp>
-  </target>
-
   <target name="srcjars" depends="init,jar-all"
       description="Create source jars">
     <mkdir dir="${build.srcjar.dir}" />
@@ -1074,43 +1008,6 @@
     <jar jarfile="${build.srcjar.dir}/${name}-test-${version}-sources.jar">
       <fileset dir="${test.dir}" />
     </jar>
-  </target>
-
-  <target name="mvn-install" depends="init,mvn-prep,jar-all,srcjars"
-      description="Install Sqoop in local m2 repository">
-    <artifact:pom file="${sqoop.pom}" id="sqoop" />
-    <artifact:install file="${build.dir}/${dest.jar}">
-      <pom refid="sqoop" />
-      <attach file="${build.srcjar.dir}/${artifact.name}-sources.jar"
-          classifier="sources" />
-    </artifact:install>
-
-    <artifact:pom file="${sqooptest.pom}" id="sqoop-test" />
-    <artifact:install file="${build.dir}/${test.jar}">
-      <pom refid="sqoop-test" />
-      <attach file="${build.srcjar.dir}/${name}-test-${version}-sources.jar"
-          classifier="sources" />
-    </artifact:install>
-  </target>
-
-  <target name="mvn-deploy" depends="init,mvn-prep,jar-all,srcjars"
-      description="Deploy Sqoop to public maven repository">
-    <artifact:pom file="${sqoop.pom}" id="sqoop" />
-    <artifact:deploy file="${build.dir}/${dest.jar}">
-      <remoteRepository id="${mvn.repo.id}" url="${mvn.deploy.url}"/>
-      <pom refid="sqoop" />
-      <attach file="${build.srcjar.dir}/${artifact.name}-sources.jar"
-          classifier="sources" />
-    </artifact:deploy>
-
-    <artifact:pom file="${sqooptest.pom}" id="sqoop-test" />
-    <artifact:deploy file="${build.dir}/${test.jar}">
-      <remoteRepository id="${mvn.repo.id}" url="${mvn.deploy.url}"/>
-      <pom refid="sqoop-test" />
-      <attach file="${build.srcjar.dir}/${name}-test-${version}-sources.jar"
-          classifier="sources" />
-    </artifact:deploy>
-
   </target>
 
   <target name="docs" depends="real-docs,relnotes,javadoc"
@@ -1144,6 +1041,9 @@
     </exec>
     <javadoc
       destdir="${build.javadoc}"
+      encoding="${build.encoding}"
+      charset="${build.encoding}"
+      docencoding="${build.encoding}"
       author="true"
       version="true"
       use="true"
@@ -1169,16 +1069,9 @@
     <delete dir="${build.dir}"/>
   </target>
 
-  <target name="clean-cache" description="Remove cached dependencies">
-    <delete dir="${user.home}/.ivy2/cache/org.apache.hadoop" />
-    <delete dir="${user.home}/.ivy2/cache/com.cloudera.hadoop" />
-    <delete dir="${user.home}/.ivy2/cache/com.cloudera.hadoop" />
-    <delete file="${ivy.jar}" />
-  </target>
-
   <target name="veryclean"
-      depends="clean,clean-cache"
-      description="Clean build and remove cached dependencies">
+      depends="clean"
+      description="Clean all build artifacts">
   </target>
 
   <target name="findbugs" depends="check-for-findbugs,jar,compile-test"
@@ -1250,7 +1143,7 @@
         file="${cobertura.home}/cobertura.jar" />
   </target>
 
-  <target name="checkstyle" depends="ivy-retrieve-checkstyle,compile-all"
+  <target name="checkstyle" depends="mvn-setup-classpaths,compile-all"
       description="Check source code conventions">
     <taskdef resource="checkstyletask.properties">
       <classpath refid="${name}.checkstyle.classpath" />
@@ -1269,38 +1162,7 @@
         out="${checkstyle.report.dir}/checkstyle-errors.html" />
   </target>
 
-  <target name="ivy-probe-antlib" >
-    <condition property="ivy.found">
-      <typefound uri="antlib:org.apache.ivy.ant" name="cleancache"/>
-    </condition>
-  </target>
-
-  <!-- Downloads the ivy jar itself. -->
-  <target name="ivy-download" unless="offline">
-    <mkdir dir="${lib.dir}" />
-    <get src="${ivy_repo_url}" dest="${ivy.jar}" usetimestamp="true"/>
-  </target>
-
-  <target name="ivy-init-antlib" depends="ivy-download,ivy-probe-antlib"
-      unless="ivy.found">
-    <typedef uri="antlib:org.apache.ivy.ant" onerror="fail"
-      loaderRef="ivyLoader">
-      <classpath>
-        <pathelement location="${ivy.jar}"/>
-      </classpath>
-    </typedef>
-    <fail >
-      <condition >
-        <not>
-          <typefound uri="antlib:org.apache.ivy.ant" name="cleancache"/>
-        </not>
-      </condition>
-      You need Apache Ivy 2.0 or later from http://ant.apache.org/
-      It could not be loaded from ${ivy_repo_url}
-    </fail>
-  </target>
-
-  <!-- Maven-based dependency download: replaces ivy to download dependencies quickly via Maven -->
+  <!-- Maven-based dependency download -->
   <target name="mvn-download-deps" unless="mvn.deps.downloaded">
     <echo message="Downloading dependencies using Maven (via Aliyun/Cloudera mirror)..."/>
     <exec executable="mvn" dir="${basedir}" failonerror="true">
@@ -1310,31 +1172,15 @@
     <property name="mvn.deps.downloaded" value="true"/>
   </target>
 
-  <!-- Setup classpaths using Maven-downloaded libraries in build/ivy/lib/sqoop -->
+  <!-- Setup classpaths using Maven-downloaded libraries in build/lib -->
   <target name="mvn-setup-classpaths" depends="mvn-download-deps">
     <available classname="${rat.reporting.classname}"
         classpathref="sqoop.releaseaudit.classpath" property="rat.present"
         value="true" />
   </target>
 
-  <target name="ivy-init" />
-  <target name="ivy-resolve-common" depends="mvn-setup-classpaths" />
-  <target name="ivy-retrieve-common" depends="mvn-setup-classpaths" />
-  <target name="ivy-resolve-test" depends="mvn-setup-classpaths" />
-  <target name="ivy-retrieve-test" depends="mvn-setup-classpaths" />
-  <target name="ivy-resolve-redist" depends="mvn-setup-classpaths" />
-  <target name="ivy-retrieve-redist" depends="mvn-setup-classpaths" />
-  <target name="ivy-resolve-hadoop" depends="mvn-setup-classpaths" />
-  <target name="ivy-retrieve-hadoop" depends="mvn-setup-classpaths" />
-  <target name="ivy-resolve-hadoop-test" depends="mvn-setup-classpaths" />
-  <target name="ivy-retrieve-hadoop-test" depends="mvn-setup-classpaths" />
-  <target name="ivy-resolve-checkstyle" depends="mvn-setup-classpaths" />
-  <target name="ivy-retrieve-checkstyle" depends="mvn-setup-classpaths" />
-  <target name="ivy-resolve-releaseaudit" depends="mvn-setup-classpaths" />
-  <target name="ivy-retrieve-releaseaudit" depends="mvn-setup-classpaths" />
-
   <target name="eclipse" description="Generate Eclipse project"
-      depends="init,ivy-retrieve-hadoop,ivy-retrieve-hadoop-test">
+      depends="init,mvn-setup-classpaths">
     <taskdef name="eclipse" classname="prantl.ant.eclipse.EclipseTask"
         classpath="${lib.dir}/ant-eclipse-1.0-jvm1.2.jar" />
     <eclipse failonerror="true" updatealways="true">
@@ -1350,7 +1196,7 @@
   </target>
 
   <!-- Fault injection customization section -->
-  <target name="justjar" depends="ivy-resolve-test">
+  <target name="justjar" depends="mvn-setup-classpaths">
     <echo message="Project: ${ant.project.name}" />
     <jar jarfile="${build.dir}/${test.jar}" basedir="${build.test.classes}"/>
   </target>
@@ -1388,11 +1234,6 @@
     description="Run full set of the unit tests with fault injection">
     <macro-run-tests-fault-inject target.name="test"
       testcasesonly="false"/>
-  </target>
-
-  <target name="report" depends="ivy-resolve-hadoop">
-    <mkdir dir="build/report"/>
-    <ivy:report todir="build/report"/>
   </target>
 
 </project>

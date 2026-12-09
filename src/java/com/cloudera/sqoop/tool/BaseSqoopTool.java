@@ -80,12 +80,10 @@ public abstract class BaseSqoopTool
           org.apache.sqoop.tool.BaseSqoopTool.MAP_COLUMN_JAVA;
   public static final String MAP_COLUMN_HIVE =
           org.apache.sqoop.tool.BaseSqoopTool.MAP_COLUMN_HIVE;
-  public static final String FMT_SEQUENCEFILE_ARG =
-          org.apache.sqoop.tool.BaseSqoopTool.FMT_SEQUENCEFILE_ARG;
-  public static final String FMT_TEXTFILE_ARG =
-          org.apache.sqoop.tool.BaseSqoopTool.FMT_TEXTFILE_ARG;
-  public static final String FMT_AVRODATAFILE_ARG =
-          org.apache.sqoop.tool.BaseSqoopTool.FMT_AVRODATAFILE_ARG;
+  public static final String FMT_PARQUETFILE_ARG =
+          org.apache.sqoop.tool.BaseSqoopTool.FMT_PARQUETFILE_ARG;
+  public static final String FMT_ORCFILE_ARG =
+          org.apache.sqoop.tool.BaseSqoopTool.FMT_ORCFILE_ARG;
   public static final String HIVE_IMPORT_ARG =
           org.apache.sqoop.tool.BaseSqoopTool.HIVE_IMPORT_ARG;
   public static final String HIVE_TABLE_ARG =
@@ -172,14 +170,6 @@ public abstract class BaseSqoopTool
           org.apache.sqoop.tool.BaseSqoopTool.INCREMENT_COL_ARG;
   public static final String INCREMENT_LAST_VAL_ARG =
           org.apache.sqoop.tool.BaseSqoopTool.INCREMENT_LAST_VAL_ARG;
-  public static final String HBASE_TABLE_ARG =
-          org.apache.sqoop.tool.BaseSqoopTool.HBASE_TABLE_ARG;
-  public static final String HBASE_COL_FAM_ARG =
-          org.apache.sqoop.tool.BaseSqoopTool.HBASE_COL_FAM_ARG;
-  public static final String HBASE_ROW_KEY_ARG =
-          org.apache.sqoop.tool.BaseSqoopTool.HBASE_ROW_KEY_ARG;
-  public static final String HBASE_CREATE_TABLE_ARG =
-          org.apache.sqoop.tool.BaseSqoopTool.HBASE_CREATE_TABLE_ARG;
   public static final String STORAGE_METASTORE_ARG =
           org.apache.sqoop.tool.BaseSqoopTool.STORAGE_METASTORE_ARG;
   public static final String JOB_CMD_CREATE_ARG =

@@ -355,12 +355,8 @@ public class DirectPostgresqlManager
 
     LOG.info("Beginning psql fast path import");
 
-    if (options.getFileLayout() != SqoopOptions.FileLayout.TextFile) {
-      // TODO(aaron): Support SequenceFile-based load-in
-      LOG.warn("File import layout" + options.getFileLayout()
-          + " is not supported by");
-      LOG.warn("Postgresql direct import; import will proceed as text files.");
-    }
+    LOG.warn("File import layout " + options.getFileLayout()
+        + " is not supported by Postgresql direct import; import will proceed as text files.");
 
     if (!StringUtils.equals(options.getNullStringValue(),
       options.getNullNonStringValue())) {

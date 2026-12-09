@@ -36,7 +36,7 @@
       resource="org/aspectj/tools/ant/taskdefs/aspectjTaskdefs.properties">
       <classpath>
         <pathelement
-          location="${build.ivy.lib.dir}/sqoop/test/aspectjtools-${aspectversion}.jar"/>
+          location="${build.deps.dir}/common/aspectjtools-${aspectversion}.jar"/>
       </classpath>
     </taskdef>
     <echo message="Start weaving aspects in place"/>

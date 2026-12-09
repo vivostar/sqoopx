@@ -16,11 +16,11 @@
 
 | 目录路径 | 对应配置 | 用途说明 |
 | :--- | :--- | :--- |
-| `build/ivy/lib/sqoop/common/` | `common` (compile+runtime) | Sqoop 核心编译依赖（Hadoop, HBase, HCatalog, Accumulo 等） |
-| `build/ivy/lib/sqoop/test/` | `test` | 单元测试依赖（JUnit, Mockito, H2, ZooKeeper 等） |
-| `build/ivy/lib/sqoop/redist/` | `redist` | 随 Sqoop 发布包打包分发的运行时核心库（Avro, HSQLDB, Kite 等） |
-| `build/ivy/lib/sqoop/checkstyle/` | `checkstyle` | 代码规范检查工具依赖 |
-| `build/ivy/lib/sqoop/releaseaudit/` | `releaseaudit` | Apache RAT 开源协议审计依赖 |
+| `build/lib/common/` | `common` (compile+runtime) | Sqoop 核心编译依赖（Hadoop 3.3.6、Hive 3.1.3、Parquet 1.12.2、ORC 1.7.8 等） |
+| `build/lib/test/` | `test` | 单元测试依赖（JUnit, Mockito, H2 等） |
+| `build/lib/redist/` | `redist` | 随 Sqoop 发布包打包分发的运行时核心库（Parquet, ORC, HSQLDB 等） |
+| `build/lib/checkstyle/` | `checkstyle` | 代码规范检查工具依赖 |
+| `build/lib/releaseaudit/` | `releaseaudit` | Apache RAT 开源协议审计依赖 |
 
 ---
 
@@ -49,7 +49,7 @@ ant test
 ant package
 ```
 
-> **说明**：只要执行过一次，Maven 会自动将依赖下载到本地 `~/.m2/repository` 缓存中，并输出至 `build/ivy/lib/sqoop/`。后续再次执行 `ant` 命令时，无需重复从网络下载。
+> **说明**：只要执行过一次，Maven 会自动将依赖下载到本地 `~/.m2/repository` 缓存中，并输出至 `build/lib/`。后续再次执行 `ant` 命令时，无需重复从网络下载。
 
 ---
 
@@ -58,15 +58,15 @@ ant package
 如果你想在断网离线编译前，或者手动确认依赖全部下载完成，可直接在项目根目录下执行：
 
 ```bash
-# 一键并行下载所有依赖并自动分发到 build/ivy/lib/sqoop/* 对应目录
+# 一键并行下载所有依赖并自动分发到 build/lib/* 对应目录
 mvn generate-resources -DskipTests
 ```
 
 执行完毕后，检查依赖是否准备就绪：
 ```bash
-ls -lh build/ivy/lib/sqoop/common/
-ls -lh build/ivy/lib/sqoop/test/
-ls -lh build/ivy/lib/sqoop/redist/
+ls -lh build/lib/common/
+ls -lh build/lib/test/
+ls -lh build/lib/redist/
 ```
 确认无误后，即可随时执行 `ant compile` 或 `ant package`。
 
@@ -74,14 +74,14 @@ ls -lh build/ivy/lib/sqoop/redist/
 
 ## 三、构建清理与重新下载
 
-- **常规清理（仅清理编译产物，保留已下载依赖）**：
+- **清理编译产物与依赖缓存目录**：
   ```bash
   ant clean
   ```
-- **深度清理（同时清理已下载依赖，强制重新拉取）**：
+- **仅重新拉取依赖**：
   ```bash
-  ant clean
-  rm -rf build/ivy
+  rm -rf build/lib
+  mvn generate-resources -DskipTests
   ```
 
 ---

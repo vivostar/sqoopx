@@ -23,15 +23,11 @@ import com.cloudera.sqoop.config.ConfigurationHelper;
 import com.cloudera.sqoop.io.CodecMap;
 import com.cloudera.sqoop.manager.ImportJobContext;
 import com.cloudera.sqoop.mapreduce.JobBase;
-import com.cloudera.sqoop.orm.TableClassName;
 import com.cloudera.sqoop.util.ImportException;
-import org.apache.avro.file.DataFileConstants;
-import org.apache.avro.mapred.AvroJob;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
-import org.apache.hadoop.io.SequenceFile.CompressionType;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.GzipCodec;
 import org.apache.hadoop.mapreduce.Counters;
@@ -40,8 +36,7 @@ import org.apache.hadoop.mapreduce.Job;
 import org.apache.hadoop.mapreduce.Mapper;
 import org.apache.hadoop.mapreduce.OutputFormat;
 import org.apache.hadoop.mapreduce.lib.output.FileOutputFormat;
-import org.apache.hadoop.mapreduce.lib.output.SequenceFileOutputFormat;
-import org.apache.sqoop.mapreduce.hcat.SqoopHCatUtilities;
+import org.apache.sqoop.lib.GenericSqoopRecord;
 import org.apache.sqoop.util.PerfCounters;
 import org.apache.sqoop.validation.ValidationContext;
 import org.apache.sqoop.validation.ValidationException;
@@ -97,17 +92,6 @@ public class ImportJobBase extends JobBase {
 
     job.setOutputFormatClass(getOutputFormatClass());
 
-    if (isHCatJob) {
-      LOG.debug("Configuring output format for HCatalog  import job");
-      SqoopHCatUtilities.configureImportOutputFormat(options, job,
-        getContext().getConnManager(), tableName, job.getConfiguration());
-      return;
-    }
-
-    if (options.getFileLayout() == SqoopOptions.FileLayout.SequenceFile) {
-      job.getConfiguration().set("mapred.output.value.class", tableClassName);
-    }
-
     if (options.shouldUseCompression()) {
       FileOutputFormat.setCompressOutput(job, true);
 
@@ -120,40 +104,6 @@ public class ImportJobBase extends JobBase {
         codecClass = CodecMap.getCodec(codecName, conf).getClass();
       }
       FileOutputFormat.setOutputCompressorClass(job, codecClass);
-
-      if (options.getFileLayout() == SqoopOptions.FileLayout.SequenceFile) {
-        SequenceFileOutputFormat.setOutputCompressionType(job,
-          CompressionType.BLOCK);
-      }
-
-      // SQOOP-428: Avro expects not a fully qualified class name but a "short"
-      // name instead (e.g. "snappy") and it needs to be set in a custom
-      // configuration option called "avro.output.codec".
-      // The default codec is "deflate".
-      if (options.getFileLayout() == SqoopOptions.FileLayout.AvroDataFile) {
-        if (codecName != null) {
-          String shortName =
-            CodecMap.getCodecShortNameByName(codecName, job.getConfiguration());
-          // Avro only knows about "deflate" and not "default"
-          if (shortName.equalsIgnoreCase("default")) {
-            shortName = "deflate";
-          }
-          job.getConfiguration().set(AvroJob.OUTPUT_CODEC, shortName);
-        } else {
-          job.getConfiguration()
-            .set(AvroJob.OUTPUT_CODEC, DataFileConstants.DEFLATE_CODEC);
-        }
-      }
-
-      if (options.getFileLayout() == SqoopOptions.FileLayout.ParquetFile) {
-        if (codecName != null) {
-          Configuration conf = job.getConfiguration();
-          String shortName = CodecMap.getCodecShortNameByName(codecName, conf);
-          if (!shortName.equalsIgnoreCase("default")) {
-            conf.set(ParquetJob.CONF_OUTPUT_CODEC, shortName);
-          }
-        }
-      }
     }
 
     Path outputPath = context.getDestination();
@@ -171,10 +121,6 @@ public class ImportJobBase extends JobBase {
     perfCounters.startClock();
 
     boolean success = doSubmitJob(job);
-
-    if (isHCatJob) {
-      SqoopHCatUtilities.instance().invokeOutputCommitterForLocalMode(job);
-    }
 
     perfCounters.stopClock();
 
@@ -217,43 +163,18 @@ public class ImportJobBase extends JobBase {
    */
   public void runImport(String tableName, String ormJarFile, String splitByCol,
       Configuration conf) throws IOException, ImportException {
-    // Check if there are runtime error checks to do
-    if (isHCatJob && options.isDirect()
-        && !context.getConnManager().isDirectModeHCatSupported()) {
-      throw new IOException("Direct import is not compatible with "
-        + "HCatalog operations using the connection manager "
-        + context.getConnManager().getClass().getName()
-        + ". Please remove the parameter --direct");
-    }
-    if (options.getAccumuloTable() != null && options.isDirect()
-        && !getContext().getConnManager().isDirectModeAccumuloSupported()) {
-      throw new IOException("Direct mode is incompatible with "
-            + "Accumulo. Please remove the parameter --direct");
-    }
-    if (options.getHBaseTable() != null && options.isDirect()
-        && !getContext().getConnManager().isDirectModeHBaseSupported()) {
-      throw new IOException("Direct mode is incompatible with "
-            + "HBase. Please remove the parameter --direct");
-    }
     if (null != tableName) {
       LOG.info("Beginning import of " + tableName);
     } else {
       LOG.info("Beginning query import.");
     }
-    String tableClassName = null;
-    if (!getContext().getConnManager().isORMFacilitySelfManaged()) {
-        tableClassName =
-            new TableClassName(options).getClassForTable(tableName);
-    }
-    // For ORM self managed, we leave the tableClassName to null so that
-    // we don't check for non-existing classes.
-
-    loadJars(conf, ormJarFile, tableClassName);
+    String tableClassName = GenericSqoopRecord.class.getName();
 
     Job job = createJob(conf);
     try {
-      // Set the external jar to use for the job.
-      job.getConfiguration().set("mapred.jar", ormJarFile);
+      if (ormJarFile != null) {
+        job.getConfiguration().set("mapred.jar", ormJarFile);
+      }
       if (options.getMapreduceJobName() != null) {
         job.setJobName(options.getMapreduceJobName());
       }

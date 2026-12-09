@@ -40,17 +40,14 @@ import java.util.TreeMap;
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.apache.sqoop.accumulo.AccumuloUtil;
-import org.apache.sqoop.mapreduce.AccumuloImportJob;
-import org.apache.sqoop.mapreduce.HBaseBulkImportJob;
 import org.apache.sqoop.mapreduce.JdbcCallExportJob;
+import org.apache.sqoop.mapreduce.orc.OrcImportJob;
+import org.apache.sqoop.mapreduce.parquet.ParquetImportJob;
 import org.apache.sqoop.util.LoggingUtils;
 import org.apache.sqoop.util.SqlTypeMap;
 
 import com.cloudera.sqoop.SqoopOptions;
-import com.cloudera.sqoop.hbase.HBaseUtil;
 import com.cloudera.sqoop.mapreduce.DataDrivenImportJob;
-import com.cloudera.sqoop.mapreduce.HBaseImportJob;
 import com.cloudera.sqoop.mapreduce.ImportJobBase;
 import com.cloudera.sqoop.mapreduce.JdbcExportJob;
 import com.cloudera.sqoop.mapreduce.JdbcUpdateExportJob;
@@ -662,28 +659,13 @@ public abstract class SqlManager
     context.setConnManager(this);
 
     ImportJobBase importer;
-    if (opts.getHBaseTable() != null) {
-      // Import to HBase.
-      if (!HBaseUtil.isHBaseJarPresent()) {
-        throw new ImportException("HBase jars are not present in "
-            + "classpath, cannot import to HBase!");
-      }
-      if (!opts.isBulkLoadEnabled()){
-        importer = new HBaseImportJob(opts, context);
-      } else {
-        importer = new HBaseBulkImportJob(opts, context);
-      }
-    } else if (opts.getAccumuloTable() != null) {
-       // Import to Accumulo.
-       if (!AccumuloUtil.isAccumuloJarPresent()) {
-         throw new ImportException("Accumulo jars are not present in "
-             + "classpath, cannot import to Accumulo!");
-       }
-       importer = new AccumuloImportJob(opts, context);
+    if (opts.getFileLayout() == SqoopOptions.FileLayout.ParquetFile) {
+      importer = new ParquetImportJob(opts, context.getInputFormat(), context);
+    } else if (opts.getFileLayout() == SqoopOptions.FileLayout.OrcFile) {
+      importer = new OrcImportJob(opts, context.getInputFormat(), context);
     } else {
-      // Import to HDFS.
       importer = new DataDrivenImportJob(opts, context.getInputFormat(),
-              context);
+          context);
     }
 
     checkTableImportOptions(context);
@@ -694,8 +676,8 @@ public abstract class SqlManager
 
   /**
    * Default implementation of importQuery() is to launch a MapReduce job
-   * via DataDrivenImportJob to read the table with DataDrivenDBInputFormat,
-   * using its free-form query importer.
+   * via ParquetImportJob/OrcImportJob/DataDrivenImportJob to read the query
+   * with DataDrivenDBInputFormat.
    */
   public void importQuery(com.cloudera.sqoop.manager.ImportJobContext context)
       throws IOException, ImportException {
@@ -705,26 +687,11 @@ public abstract class SqlManager
     context.setConnManager(this);
 
     ImportJobBase importer;
-    if (opts.getHBaseTable() != null) {
-      // Import to HBase.
-      if (!HBaseUtil.isHBaseJarPresent()) {
-        throw new ImportException("HBase jars are not present in classpath,"
-            + " cannot import to HBase!");
-      }
-      if (!opts.isBulkLoadEnabled()){
-        importer = new HBaseImportJob(opts, context);
-      } else {
-        importer = new HBaseBulkImportJob(opts, context);
-      }
-    } else if (opts.getAccumuloTable() != null) {
-      // Import to Accumulo.
-      if (!AccumuloUtil.isAccumuloJarPresent()) {
-        throw new ImportException("Accumulo jars are not present in classpath,"
-              + " cannot import to Accumulo!");
-      }
-      importer = new AccumuloImportJob(opts, context);
+    if (opts.getFileLayout() == SqoopOptions.FileLayout.ParquetFile) {
+      importer = new ParquetImportJob(opts, context.getInputFormat(), context);
+    } else if (opts.getFileLayout() == SqoopOptions.FileLayout.OrcFile) {
+      importer = new OrcImportJob(opts, context.getInputFormat(), context);
     } else {
-      // Import to HDFS.
       importer = new DataDrivenImportJob(opts, context.getInputFormat(),
           context);
     }

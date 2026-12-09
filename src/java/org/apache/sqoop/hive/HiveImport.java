@@ -217,7 +217,7 @@ public class HiveImport {
       BufferedWriter w = null;
       try {
         FileOutputStream fos = new FileOutputStream(scriptFile);
-        w = new BufferedWriter(new OutputStreamWriter(fos));
+        w = new BufferedWriter(new OutputStreamWriter(fos, "UTF-8"));
         w.write(createTableStr, 0, createTableStr.length());
         if (!createOnly) {
           w.write(loadDataStmtStr, 0, loadDataStmtStr.length());

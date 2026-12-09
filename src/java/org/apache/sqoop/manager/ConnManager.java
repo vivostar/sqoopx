@@ -38,7 +38,6 @@ import org.apache.avro.Schema.Type;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.hadoop.io.BytesWritable;
-import org.apache.sqoop.mapreduce.hcat.SqoopHCatUtilities;
 
 import com.cloudera.sqoop.SqoopOptions;
 import com.cloudera.sqoop.hive.HiveTypes;
@@ -165,17 +164,6 @@ public abstract class ConnManager {
    */
   public String toHiveType(int sqlType) {
     return HiveTypes.toHiveType(sqlType);
-  }
-
-   /**
-   * Resolve a database-specific type to HCat data type. Largely follows Sqoop's
-   * hive translation.
-   * @param sqlType
-   *          sql type
-   * @return hcat type
-   */
-  public String toHCatType(int sqlType) {
-    return SqoopHCatUtilities.toHCatType(sqlType);
   }
 
   /**

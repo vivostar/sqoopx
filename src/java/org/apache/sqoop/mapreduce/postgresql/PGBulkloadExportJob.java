@@ -33,10 +33,10 @@ import org.apache.hadoop.mapreduce.Mapper;
 import org.apache.hadoop.mapreduce.Reducer;
 import org.apache.hadoop.mapreduce.OutputFormat;
 import org.apache.sqoop.lib.DelimiterSet;
+import org.apache.sqoop.lib.GenericSqoopRecord;
 import org.apache.sqoop.manager.ConnManager;
 import org.apache.sqoop.mapreduce.ExportJobBase;
 import org.apache.sqoop.mapreduce.db.DBConfiguration;
-import org.apache.sqoop.orm.TableClassName;
 
 
 /**
@@ -148,11 +148,9 @@ public class PGBulkloadExportJob extends ExportJobBase {
     DBConfiguration dbConf = null;
     String outputTableName = context.getTableName();
     String tableName = outputTableName;
-    String tableClassName =
-        new TableClassName(options).getClassForTable(outputTableName);
+    String tableClassName = GenericSqoopRecord.class.getName();
 
     LOG.info("Beginning export of " + outputTableName);
-    loadJars(conf, context.getJarFile(), tableClassName);
 
     try {
       Job job = new Job(conf);

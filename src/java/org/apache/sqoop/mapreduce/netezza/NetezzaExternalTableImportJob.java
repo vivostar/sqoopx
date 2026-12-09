@@ -34,10 +34,7 @@ import org.apache.sqoop.mapreduce.DBWritable;
 import org.apache.sqoop.mapreduce.ImportJobBase;
 import org.apache.sqoop.mapreduce.RawKeyTextOutputFormat;
 import
-  org.apache.sqoop.mapreduce.db.netezza.NetezzaExternalTableHCatImportMapper;
-import
   org.apache.sqoop.mapreduce.db.netezza.NetezzaExternalTableTextImportMapper;
-import org.apache.sqoop.mapreduce.hcat.SqoopHCatUtilities;
 
 import com.cloudera.sqoop.SqoopOptions;
 import com.cloudera.sqoop.manager.ConnManager;
@@ -144,12 +141,6 @@ public class NetezzaExternalTableImportJob extends ImportJobBase {
       String tableClassName) throws ClassNotFoundException, IOException {
     super.configureMapper(job, tableName, tableClassName);
     job.setMapperClass(getMapperClass());
-    if (isHCatJob) {
-      LOG.info("Configuring mapper for HCatalog import job");
-      job.setOutputKeyClass(LongWritable.class);
-      job.setOutputValueClass(SqoopHCatUtilities.getImportValueClass());
-      return;
-    }
     job.setOutputKeyClass(String.class);
     job.setOutputValueClass(NullWritable.class);
   }
@@ -157,19 +148,11 @@ public class NetezzaExternalTableImportJob extends ImportJobBase {
   @Override
   protected Class<? extends OutputFormat> getOutputFormatClass()
       throws ClassNotFoundException {
-    if (isHCatJob) {
-      return SqoopHCatUtilities.getOutputFormatClass();
-    } else {
-      return RawKeyTextOutputFormat.class;
-    }
+    return RawKeyTextOutputFormat.class;
   }
 
   @Override
   protected Class<? extends Mapper> getMapperClass() {
-    if (isHCatJob) {
-      return NetezzaExternalTableHCatImportMapper.class;
-    } else {
-      return NetezzaExternalTableTextImportMapper.class;
-    }
+    return NetezzaExternalTableTextImportMapper.class;
   }
 }

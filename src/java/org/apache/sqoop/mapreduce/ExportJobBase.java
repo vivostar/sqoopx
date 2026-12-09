@@ -24,7 +24,6 @@ import com.cloudera.sqoop.lib.SqoopRecord;
 import com.cloudera.sqoop.manager.ConnManager;
 import com.cloudera.sqoop.manager.ExportJobContext;
 import com.cloudera.sqoop.mapreduce.JobBase;
-import com.cloudera.sqoop.orm.TableClassName;
 import com.cloudera.sqoop.util.ExportException;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -40,7 +39,7 @@ import org.apache.hadoop.mapreduce.Job;
 import org.apache.hadoop.mapreduce.Mapper;
 import org.apache.hadoop.mapreduce.OutputFormat;
 import org.apache.hadoop.mapreduce.lib.input.FileInputFormat;
-import org.apache.sqoop.mapreduce.hcat.SqoopHCatUtilities;
+import org.apache.sqoop.lib.GenericSqoopRecord;
 import org.apache.sqoop.util.LoggingUtils;
 import org.apache.sqoop.util.PerfCounters;
 import org.apache.sqoop.validation.ValidationContext;
@@ -61,7 +60,7 @@ public class ExportJobBase extends JobBase {
    * The (inferred) type of a file or group of files.
    */
   public enum FileType {
-    SEQUENCE_FILE, AVRO_DATA_FILE, HCATALOG_MANAGED_FILE, PARQUET_FILE, UNKNOWN
+    SEQUENCE_FILE, AVRO_DATA_FILE, PARQUET_FILE, ORC_FILE, UNKNOWN
   }
 
   public static final Log LOG = LogFactory.getLog(
@@ -218,6 +217,9 @@ public class ExportJobBase extends JobBase {
     if (header[0] == 'P' && header[1] == 'A' && header[2] == 'R') {
       return FileType.PARQUET_FILE;
     }
+    if (header[0] == 'O' && header[1] == 'R' && header[2] == 'C') {
+      return FileType.ORC_FILE;
+    }
     return FileType.UNKNOWN;
   }
 
@@ -344,24 +346,6 @@ public class ExportJobBase extends JobBase {
     String tableName = outputTableName;
     boolean stagingEnabled = false;
 
-    // Check if there are runtime error checks to do
-    if (isHCatJob && options.isDirect()
-        && !context.getConnManager().isDirectModeHCatSupported()) {
-      throw new IOException("Direct import is not compatible with "
-        + "HCatalog operations using the connection manager "
-        + context.getConnManager().getClass().getName()
-        + ". Please remove the parameter --direct");
-    }
-    if (options.getAccumuloTable() != null && options.isDirect()
-        && !cmgr.isDirectModeAccumuloSupported()) {
-      throw new IOException("Direct mode is incompatible with "
-            + "Accumulo. Please remove the parameter --direct");
-    }
-    if (options.getHBaseTable() != null && options.isDirect()
-        && !cmgr.isDirectModeHBaseSupported()) {
-      throw new IOException("Direct mode is incompatible with "
-            + "HBase. Please remove the parameter --direct");
-    }
     if (stagingTableName != null) { // user has specified the staging table
       if (cmgr.supportsStagingForExport()) {
         LOG.info("Data will be staged in the table: " + stagingTableName);
@@ -375,18 +359,10 @@ public class ExportJobBase extends JobBase {
       }
     }
 
-
-    String tableClassName = null;
-    if (!cmgr.isORMFacilitySelfManaged()) {
-        tableClassName =
-            new TableClassName(options).getClassForTable(outputTableName);
-    }
-    // For ORM self managed, we leave the tableClassName to null so that
-    // we don't check for non-existing classes.
+    String tableClassName = GenericSqoopRecord.class.getName();
     String ormJarFile = context.getJarFile();
 
     LOG.info("Beginning export of " + outputTableName);
-    loadJars(conf, ormJarFile, tableClassName);
 
     if (stagingEnabled) {
       // Prepare the staging table
@@ -418,19 +394,14 @@ public class ExportJobBase extends JobBase {
 
     Job job = createJob(conf);
     try {
-      // Set the external jar to use for the job.
-      job.getConfiguration().set("mapred.jar", ormJarFile);
+      if (ormJarFile != null) {
+        job.getConfiguration().set("mapred.jar", ormJarFile);
+      }
       if (options.getMapreduceJobName() != null) {
         job.setJobName(options.getMapreduceJobName());
       }
 
       propagateOptionsToJob(job);
-      if (isHCatJob) {
-        LOG.info("Configuring HCatalog for export job");
-        SqoopHCatUtilities hCatUtils = SqoopHCatUtilities.instance();
-        hCatUtils.configureHCat(options, job, cmgr, tableName,
-          job.getConfiguration());
-      }
       configureInputFormat(job, tableName, tableClassName, null);
       configureOutputFormat(job, tableName, tableClassName);
       configureMapper(job, tableName, tableClassName);
@@ -447,12 +418,6 @@ public class ExportJobBase extends JobBase {
 
       if (options.isValidationEnabled()) {
         validateExport(tableName, conf, job);
-      }
-
-      if (isHCatJob) {
-        // Publish export job data for hcat export operation
-        LOG.info("Publishing HCatalog export job data to Listeners");
-        PublishJobData.publishJobData(conf, options, OPERATION, tableName, startTime);
       }
 
     } catch (InterruptedException ie) {
@@ -516,9 +481,6 @@ public class ExportJobBase extends JobBase {
   }
 
   protected FileType getInputFileType() {
-    if (isHCatJob) {
-      return FileType.HCATALOG_MANAGED_FILE;
-    }
     try {
       return getFileType(context.getOptions().getConf(), getInputPath());
     } catch (IOException ioe) {
