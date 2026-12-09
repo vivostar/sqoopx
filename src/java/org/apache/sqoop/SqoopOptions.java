@@ -26,15 +26,16 @@ import java.net.URLDecoder;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.hadoop.conf.Configuration;
-import org.apache.sqoop.accumulo.AccumuloConstants;
-import org.apache.sqoop.mapreduce.mainframe.MainframeConfiguration;
 import org.apache.sqoop.tool.BaseSqoopTool;
 import org.apache.sqoop.util.CredentialsUtil;
 import org.apache.sqoop.util.LoggingUtils;
@@ -44,7 +45,6 @@ import org.apache.sqoop.validation.AbortOnFailureHandler;
 import org.apache.sqoop.validation.AbsoluteValidationThreshold;
 import org.apache.sqoop.validation.RowCountValidator;
 
-import com.cloudera.sqoop.SqoopOptions.FileLayout;
 import com.cloudera.sqoop.SqoopOptions.IncrementalMode;
 import com.cloudera.sqoop.SqoopOptions.UpdateMode;
 import com.cloudera.sqoop.lib.DelimiterSet;
@@ -54,12 +54,32 @@ import com.cloudera.sqoop.util.RandomHash;
 import com.cloudera.sqoop.util.StoredAsProperty;
 
 import static org.apache.sqoop.Sqoop.SQOOP_RETHROW_PROPERTY;
-import static org.apache.sqoop.orm.ClassWriter.toJavaIdentifier;
 
 /**
  * Configurable state used by Sqoop tools.
  */
 public class SqoopOptions implements Cloneable {
+
+  /** Selects in-HDFS file format supported by sqoopx. */
+  public enum FileLayout {
+    ParquetFile,
+    OrcFile
+  }
+
+  private static final Set<String> JAVA_RESERVED_WORDS;
+
+  static {
+    Set<String> words = new HashSet<String>(Arrays.asList(
+        "abstract", "assert", "boolean", "break", "byte", "case", "catch",
+        "char", "class", "const", "continue", "default", "do", "double",
+        "else", "enum", "extends", "false", "final", "finally", "float",
+        "for", "goto", "if", "implements", "import", "instanceof", "int",
+        "interface", "long", "native", "new", "null", "package", "private",
+        "protected", "public", "return", "short", "static", "strictfp",
+        "super", "switch", "synchronized", "this", "throw", "throws",
+        "transient", "true", "try", "void", "volatile", "while"));
+    JAVA_RESERVED_WORDS = Collections.unmodifiableSet(words);
+  }
 
   public static final String ORACLE_ESCAPING_DISABLED = "sqoop.oracle.escaping.disabled";
 
@@ -74,10 +94,8 @@ public class SqoopOptions implements Cloneable {
   public static final String METASTORE_PASSWORD_KEY =
       "sqoop.metastore.client.record.password";
 
-  // Default hive and hcat locations.
+  // Default hive location.
   public static final String DEF_HIVE_HOME = "/usr/lib/hive";
-  public static final String DEF_HCAT_HOME = "/usr/lib/hive-hcatalog";
-  public static final String DEF_HCAT_HOME_OLD = "/usr/lib/hcatalog";
 
   public static final boolean METASTORE_PASSWORD_DEFAULT = false;
   /**
@@ -183,23 +201,8 @@ public class SqoopOptions implements Cloneable {
   private String hiveDelimsReplacement;
   @StoredAsProperty("hive.partition.key") private String hivePartitionKey;
   @StoredAsProperty("hive.partition.value") private String hivePartitionValue;
-  @StoredAsProperty("hcatalog.table.name")
-  private String hCatTableName;
-  @StoredAsProperty("hcatalog.database.name")
-  private String hCatDatabaseName;
-  @StoredAsProperty("hcatalog.create.table")
-  private boolean hCatCreateTable;
-  @StoredAsProperty("hcatalog.drop.and.create.table")
-  private boolean hCatDropAndCreateTable;
-  @StoredAsProperty("hcatalog.storage.stanza")
-  private String hCatStorageStanza;
-  private String hCatHome; // not serialized to metastore.
   @StoredAsProperty("skip.dist.cache")
   private boolean skipDistCache;
-  @StoredAsProperty("hcatalog.partition.keys")
-    private String hCatalogPartitionKeys;
-  @StoredAsProperty("hcatalog.partition.values")
-    private String hCatalogPartitionValues;
   // User explicit mapping of types
   private Properties mapColumnJava; // stored as map.colum.java
   private Properties mapColumnHive; // stored as map.column.hive
@@ -259,21 +262,6 @@ public class SqoopOptions implements Cloneable {
 
   private String [] extraArgs;
 
-  // HBase table to import into.
-  @StoredAsProperty("hbase.table") private String hbaseTable;
-
-  // Column family to prepend to inserted cols.
-  @StoredAsProperty("hbase.col.family") private String hbaseColFamily;
-
-  // Column of the input to use as the row key.
-  @StoredAsProperty("hbase.row.key.col") private String hbaseRowKeyCol;
-
-  // if true, bulk loading will be used.
-  @StoredAsProperty("hbase.bulk.load.enabled") private boolean hbaseBulkLoadEnabled;
-
-  // if true, create tables/col families.
-  @StoredAsProperty("hbase.create.table") private boolean hbaseCreateTable;
-
   // col to filter on for incremental imports.
   @StoredAsProperty("incremental.col") private String incrementalTestCol;
   // incremental import mode we're using.
@@ -293,59 +281,6 @@ public class SqoopOptions implements Cloneable {
 
   // "key" column for the merge operation.
   @StoredAsProperty("merge.key.col") private String mergeKeyCol;
-
-  // Dataset name for mainframe import tool
-  @StoredAsProperty("mainframe.input.dataset.name")
-  private String mainframeInputDatasetName;
-
-  // Dataset type for mainframe import tool
-  @StoredAsProperty("mainframe.input.dataset.type")
-  private String mainframeInputDatasetType;
-
-  // Indicates if the data set is on tape to use different FTP parser
-  @StoredAsProperty("mainframe.input.dataset.tape")
-  private String mainframeInputDatasetTape;
-
-  // Accumulo home directory
-  private String accumuloHome; // not serialized to metastore.
-  // Zookeeper home directory
-  private String zookeeperHome; // not serialized to metastore.
-
-  // Accumulo table to import into.
-  @StoredAsProperty("accumulo.table") private String accumuloTable;
-
-  // Column family to prepend to inserted cols.
-  @StoredAsProperty("accumulo.col.family") private String accumuloColFamily;
-
-  // Column of the input to use as the row key.
-  @StoredAsProperty("accumulo.row.key.col") private String accumuloRowKeyCol;
-  //
-  // Visibility token to be applied to each row imported.
-  @StoredAsProperty("accumulo.visibility") private String accumuloVisibility;
-
-  // Size of the write buffer.
-  @StoredAsProperty("accumulo.batch.size")
-  private long accumuloBatchSize;
-
-  // Maximum latency for batch writer.
-  @StoredAsProperty("accumulo.max.latency")
-  private long accumuloMaxLatency;
-
-  // if true, create table.
-  @StoredAsProperty("accumulo.create.table")
-  private boolean accumuloCreateTable;
-
-  // Accumulo user name
-  @StoredAsProperty("accumulo.user") private String accumuloUser;
-
-  // Accumulo password
-  @StoredAsProperty("accumulo.password") private String accumuloPassword;
-
-  // Accumulo instance
-  @StoredAsProperty("accumulo.instance") private String accumuloInstance;
-
-  // Accumulo zookeeper
-  @StoredAsProperty("accumulo.zookeepers") private String accumuloZookeepers;
 
   // Relaxed Isolation
   @StoredAsProperty("relaxed.isolation") private boolean relaxedIsolation;
@@ -963,30 +898,12 @@ public class SqoopOptions implements Cloneable {
     return hiveHome;
   }
 
-  public static String getHCatHomeDefault() {
-    // Set this with $HCAT_HOME, but -Dhcatalog.home can override.
-    String hcatHome = System.getenv("HCAT_HOME");
-    hcatHome = System.getProperty("hcat.home", hcatHome);
-    if (hcatHome == null) {
-      File file = new File(DEF_HCAT_HOME);
-      if (file.exists()) {
-        hcatHome = DEF_HCAT_HOME;
-      } else {
-        hcatHome = DEF_HCAT_HOME_OLD;
-      }
-    }
-    return hcatHome;
-  }
-
   private void initDefaults(Configuration baseConfiguration) {
     // first, set the true defaults if nothing else happens.
     // default action is to run the full pipeline.
     this.hadoopMapRedHome = System.getenv("HADOOP_MAPRED_HOME");
 
-    this.accumuloHome = getAccumuloHomeDefault();
-    this.zookeeperHome = getZookeeperHomeDefault();
     this.hiveHome = getHiveHomeDefault();
-    this.hCatHome = getHCatHomeDefault();
 
     this.inputDelimiters = new DelimiterSet(
         DelimiterSet.NULL_CHAR, DelimiterSet.NULL_CHAR,
@@ -1006,7 +923,7 @@ public class SqoopOptions implements Cloneable {
     this.jarOutputDir = getNonceJarDir(tmpDir + "sqoop-" + localUsername
         + "/compile");
     this.jarDirIsAuto = true;
-    this.layout = FileLayout.TextFile;
+    this.layout = FileLayout.ParquetFile;
 
     this.areOutputDelimsManuallySet = false;
     this.areInputDelimsManuallySet = false;
@@ -1041,13 +958,9 @@ public class SqoopOptions implements Cloneable {
     this.mapColumnHive = new Properties();
     this.mapColumnJava = new Properties();
 
-    // Set Accumulo batch size defaults, since 0 is not the same
-    // as "not set"
-    this.accumuloBatchSize = AccumuloConstants.DEFAULT_BATCH_SIZE;
-    this.accumuloMaxLatency = AccumuloConstants.DEFAULT_LATENCY;
-
     // We do not want to be verbose too much if not explicitly needed
     this.verbose = false;
+
     //This name of the system property is intentionally OLD_SQOOP_TEST_IMPORT_ROOT_DIR
     //to support backward compatibility. Do not exchange it with
     //org.apache.sqoop.tool.BaseSqoopTool#TEMP_ROOTDIR_ARG
@@ -1067,9 +980,6 @@ public class SqoopOptions implements Cloneable {
     // Relaxed isolation will not enabled by default which is the behavior
     // of sqoop until now.
     this.relaxedIsolation = false;
-
-    // set default mainframe data set type to partitioned data set
-    this.mainframeInputDatasetType = MainframeConfiguration.MAINFRAME_INPUT_DATASET_TYPE_PARTITIONED;
 
     // set default metadata transaction isolation level to TRANSACTION_READ_COMMITTED
     this.metadataTransactionIsolationLevel = Connection.TRANSACTION_READ_COMMITTED;
@@ -1542,55 +1452,6 @@ public class SqoopOptions implements Cloneable {
     this.failIfHiveTableExists = fail;
   }
 
-  // HCatalog support
-  public void setHCatTableName(String ht) {
-    this.hCatTableName = ht;
-  }
-
-  public String getHCatTableName() {
-    return this.hCatTableName;
-  }
-
-  public void setHCatDatabaseName(String hd) {
-    this.hCatDatabaseName = hd;
-  }
-
-  public String getHCatDatabaseName() {
-    return this.hCatDatabaseName;
-  }
-
-
-  public String getHCatHome() {
-    return hCatHome;
-  }
-
-  public void setHCatHome(String home) {
-    this.hCatHome = home;
-  }
-
-  public boolean doCreateHCatalogTable() {
-    return hCatCreateTable;
-  }
-
-  public void setCreateHCatalogTable(boolean create) {
-    this.hCatCreateTable = create;
-  }
-
-  public boolean doDropAndCreateHCatalogTable() {
-    return hCatDropAndCreateTable;
-  }
-
-  public void setDropAndCreateHCatalogTable(boolean dropAndCreate) {
-    this.hCatDropAndCreateTable = dropAndCreate;
-  }
-
-  public void setHCatStorageStanza(String stanza) {
-    this.hCatStorageStanza = stanza;
-  }
-
-  public String getHCatStorageStanza() {
-    return this.hCatStorageStanza;
-  }
   /**
    * @return location where .java files go; guaranteed to end with '/'.
    */
@@ -2134,78 +1995,6 @@ public class SqoopOptions implements Cloneable {
   }
 
   /**
-   * Set whether we should create missing HBase tables.
-   */
-  public void setCreateHBaseTable(boolean create) {
-    this.hbaseCreateTable = create;
-  }
-
-  /**
-   * Returns true if we should create HBase tables/column families
-   * that are missing.
-   */
-  public boolean getCreateHBaseTable() {
-    return this.hbaseCreateTable;
-  }
-
-  /**
-   * Sets the HBase target column family.
-   */
-  public void setHBaseColFamily(String colFamily) {
-    this.hbaseColFamily = colFamily;
-  }
-
-  /**
-   * Gets the HBase import target column family.
-   */
-  public String getHBaseColFamily() {
-    return this.hbaseColFamily;
-  }
-
-  /**
-   * Gets the column to use as the row id in an hbase import.
-   * If null, use the primary key column.
-   */
-  public String getHBaseRowKeyColumn() {
-    return this.hbaseRowKeyCol;
-  }
-
-  /**
-   * Sets the column to use as the row id in an hbase import.
-   */
-  public void setHBaseRowKeyColumn(String col) {
-    this.hbaseRowKeyCol = col;
-  }
-
-  /**
-   * @return true if bulk load is enabled and false otherwise.
-   */
-  public boolean isBulkLoadEnabled() {
-    return this.hbaseBulkLoadEnabled;
-  }
-
-  /**
-   * Sets the temp dir to use as the bulk load dir in an hbase import.
-   */
-  public void setHBaseBulkLoadEnabled(boolean hbaseBulkLoadEnabled) {
-    this.hbaseBulkLoadEnabled = hbaseBulkLoadEnabled;
-  }
-
-  /**
-   * Gets the target HBase table name, if any.
-   */
-  public String getHBaseTable() {
-    return this.hbaseTable;
-  }
-
-  /**
-   * Sets the target HBase table name for an import.
-   */
-  public void setHBaseTable(String table) {
-    this.hbaseTable = table;
-  }
-
-  /**
    * Set the column of the import source table to check for incremental import
    * state.
    */
@@ -2351,233 +2140,6 @@ public class SqoopOptions implements Cloneable {
     return this.mergeKeyCol;
   }
 
-  /**
-   * Set the mainframe dataset name.
-   */
-  public void setMainframeInputDatasetName(String name) {
-    mainframeInputDatasetName = name;
-    tableName = name;
-    // may need to set this in the conf variable otherwise it gets lost.
-  }
-
-  public void setMainframeInputDatasetType(String name) {
-    mainframeInputDatasetType = name;
-  }
-
-  /**
-   * Return the mainframe dataset name.
-   */
-  public String getMainframeInputDatasetName() {
-    return mainframeInputDatasetName;
-  }
-
-  /*
-   * Return the mainframe dataset type
-   */
-  public String getMainframeInputDatasetType() {
-    return mainframeInputDatasetType;
-  }
-
-  // return whether the dataset is on tape
-  public Boolean getMainframeInputDatasetTape() {
-	  if (mainframeInputDatasetTape == null) { return false; }
-	  return Boolean.parseBoolean(mainframeInputDatasetTape);
-  }
-
-  // sets whether the dataset is on tape
-  public void setMainframeInputDatasetTape(String txtIsFromTape) {
-	  mainframeInputDatasetTape = Boolean.valueOf(Boolean.parseBoolean(txtIsFromTape)).toString();
-  }
-
-  public static String getAccumuloHomeDefault() {
-    // Set this with $ACCUMULO_HOME, but -Daccumulo.home can override.
-    String accumuloHome = System.getenv("ACCUMULO_HOME");
-    accumuloHome = System.getProperty("accumulo.home", accumuloHome);
-    return accumuloHome;
-  }
-
-  public static String getZookeeperHomeDefault() {
-    // Set this with $ZOOKEEPER_HOME, but -Dzookeeper.home can override.
-    String zookeeperHome = System.getenv("ZOOKEEPER_HOME");
-    zookeeperHome = System.getProperty("zookeeper.home", zookeeperHome);
-    return zookeeperHome;
-  }
-
-  public String getAccumuloHome() {
-    return accumuloHome;
-  }
-
-  public void setAccumuloHome(String home) {
-    this.accumuloHome = home;
-  }
-
-  public String getZookeeperHome() {
-    return zookeeperHome;
-  }
-
-  public void setZookeeperHome(String home) {
-    this.zookeeperHome = home;
-  }
-
-  /**
-   * Set whether we should create missing Accumulo tables.
-   */
-  public void setCreateAccumuloTable(boolean create) {
-    this.accumuloCreateTable = create;
-  }
-
-  /**
-   * Returns true if we should create Accumulo tables/column families
-   * that are missing.
-   */
-  public boolean getCreateAccumuloTable() {
-    return this.accumuloCreateTable;
-  }
-
-  /**
-   * Sets the Accumulo batch size (in bytes).
-   */
-  public void setAccumuloBatchSize(long batchSize) {
-    this.accumuloBatchSize = batchSize;
-  }
-
-  /**
-   * Gets the Accumulo batch size (in bytes).
-   */
-  public long getAccumuloBatchSize() {
-    return this.accumuloBatchSize;
-  }
-
-  /**
-   * Sets the Accumulo target column family.
-   */
-  public void setAccumuloColFamily(String colFamily) {
-    this.accumuloColFamily = colFamily;
-  }
-
-  /**
-   * Gets the Accumulo import target column family.
-   */
-  public String getAccumuloColFamily() {
-    return this.accumuloColFamily;
-  }
-
-  /**
-   * Sets the Accumulo max latency.
-   */
-  public void setAccumuloMaxLatency(long maxLatency) {
-    this.accumuloMaxLatency = maxLatency;
-  }
-
-  /**
-   * Gets the Accumulo max latency.
-   */
-  public long getAccumuloMaxLatency() {
-    return this.accumuloMaxLatency;
-  }
-
-  /**
-   * Gets the column to use as the row id in an Accumulo import.
-   * If null, use the primary key column.
-   */
-  public String getAccumuloRowKeyColumn() {
-    return this.accumuloRowKeyCol;
-  }
-
- /**
-  * Sets the column to use as the row id in an Accumulo import.
-  *
-  */
-  public void setAccumuloRowKeyColumn(String col) {
-    this.accumuloRowKeyCol = col;
-  }
-
-  /**
-   * Gets the visibility token to use.
-   * If null, don't assign a visibility.
-   */
-  public String getAccumuloVisibility() {
-    return this.accumuloVisibility;
-  }
-
- /**
-  * Sets the visibility token to use.
-  *
-  */
-  public void setAccumuloVisibility(String vis) {
-    this.accumuloVisibility = vis;
-  }
-
-  /**
-   * Gets the target Accumulo table name, if any.
-   */
-  public String getAccumuloTable() {
-    return this.accumuloTable;
-  }
-
-  /**
-   * Sets the target Accumulo table name.
-   */
-  public void setAccumuloTable(String table) {
-    this.accumuloTable = table;
-  }
-
-  /**
-   * Gets the target Accumulo user name, if any.
-   */
-  public String getAccumuloUser() {
-    return this.accumuloUser;
-  }
-
-  /**
-   * Sets the target Accumulo user name for an import.
-   */
-  public void setAccumuloUser(String user) {
-    this.accumuloUser = user;
-  }
-
-  /**
-   * Gets the target Accumulo password, if any.
-   */
-  public String getAccumuloPassword() {
-    return this.accumuloPassword;
-  }
-
-  /**
-   * Sets the target Accumulo password for an import.
-   */
-  public void setAccumuloPassword(String passwd) {
-    this.accumuloPassword = passwd;
-  }
-
-  /**
-   * Gets the target Accumulo instance, if any.
-   */
-  public String getAccumuloInstance() {
-    return this.accumuloInstance;
-  }
-
-  /**
-   * Sets the target Accumulo instance for an import.
-   */
-  public void setAccumuloInstance(String instance) {
-    this.accumuloInstance = instance;
-  }
-
-  /**
-   * Gets the target Accumulo zookeeper instance, if any.
-   */
-  public String getAccumuloZookeepers() {
-    return this.accumuloZookeepers;
-  }
-
-  /**
-   ** Sets the target Accumulo zookeeper instance for an import.
-   **/
-  public void setAccumuloZookeepers(String zookeepers) {
-    this.accumuloZookeepers = zookeepers;
-  }
-
   public void setConnManagerClassName(String connManagerClass) {
     this.connManagerClassName = connManagerClass;
   }
@@ -2702,23 +2264,6 @@ public class SqoopOptions implements Cloneable {
 	return this.autoResetToOneMapper;
   }
 
-  public String getHCatalogPartitionKeys() {
-    return hCatalogPartitionKeys;
-  }
-
-
-  public void setHCatalogPartitionKeys(String hpks) {
-    this.hCatalogPartitionKeys = hpks;
-  }
-
-  public String getHCatalogPartitionValues() {
-    return hCatalogPartitionValues;
-  }
-
-  public void setHCatalogPartitionValues(String hpvs) {
-    this.hCatalogPartitionValues = hpvs;
-  }
-
   public Map<String, String> getCustomToolOptions() {
     return customToolOptions;
   }
@@ -2773,19 +2318,50 @@ public class SqoopOptions implements Cloneable {
   }
 
   private Properties doCleanColumnMapping() {
-      mapReplacedColumnJava = new Properties();
+    mapReplacedColumnJava = new Properties();
 
-      if (!mapColumnJava.isEmpty()) {
-        for (Map.Entry<Object, Object> entry : mapColumnJava.entrySet()) {
-          String candidate = toJavaIdentifier((String)entry.getKey());
-          mapReplacedColumnJava.put(candidate, mapColumnJava.getProperty((String)entry.getKey()));
-        }
-        return mapReplacedColumnJava;
+    if (!mapColumnJava.isEmpty()) {
+      for (Map.Entry<Object, Object> entry : mapColumnJava.entrySet()) {
+        String candidate = toJavaIdentifier((String) entry.getKey());
+        mapReplacedColumnJava.put(candidate, mapColumnJava.getProperty((String) entry.getKey()));
       }
-
-      return mapColumnJava;
+      return mapReplacedColumnJava;
     }
 
+    return mapColumnJava;
+  }
+
+  private static String toJavaIdentifier(String candidate) {
+    if (candidate == null || candidate.isEmpty()) {
+      return "_";
+    }
+    StringBuilder sb = new StringBuilder(candidate.length() + 1);
+    for (int i = 0; i < candidate.length(); i++) {
+      char c = candidate.charAt(i);
+      if (i == 0) {
+        if (Character.isJavaIdentifierStart(c)) {
+          sb.append(c);
+        } else if (Character.isJavaIdentifierPart(c)) {
+          sb.append('_').append(c);
+        } else {
+          sb.append('_');
+        }
+      } else {
+        if (Character.isJavaIdentifierPart(c)) {
+          sb.append(c);
+        } else {
+          sb.append('_');
+        }
+      }
+    }
+    String output = sb.toString();
+    if (JAVA_RESERVED_WORDS.contains(output)) {
+      return "_" + output;
+    } else if (candidate.startsWith("_")) {
+      return "_" + output;
+    }
+    return output;
+  }
 
 }
 

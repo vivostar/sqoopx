@@ -21,23 +21,26 @@ package org.apache.sqoop.tool;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.OptionBuilder;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.util.StringUtils;
+import org.apache.sqoop.lib.TableSchema;
+import org.apache.sqoop.manager.SqlManager;
 
 import com.cloudera.sqoop.SqoopOptions;
 import com.cloudera.sqoop.SqoopOptions.InvalidOptionsException;
 import com.cloudera.sqoop.cli.RelatedOptions;
 import com.cloudera.sqoop.cli.ToolOptions;
-import com.cloudera.sqoop.hive.HiveImport;
-import com.cloudera.sqoop.orm.ClassWriter;
-import com.cloudera.sqoop.orm.CompilationManager;
 
 /**
- * Tool that generates code from a database schema.
+ * Tool that resolves database table or query metadata into a serialized
+ * {@link TableSchema} stored in Hadoop Configuration, replacing dynamic Java
+ * ORM code generation.
  */
 public class CodeGenTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
 
@@ -52,65 +55,134 @@ public class CodeGenTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
 
   /**
    * @return a list of jar files generated as part of this import process
+   * (always empty in zero-codegen mode).
    */
   public List<String> getGeneratedJarFiles() {
-    ArrayList<String> out = new ArrayList<String>(generatedJarFiles);
-    return out;
+    return new ArrayList<String>(generatedJarFiles);
   }
 
   /**
-   * Generate the .class and .jar files.
-   * @return the filename of the emitted jar file.
-   * @throws IOException
+   * Probe target table or free-form query column metadata via {@link #manager},
+   * build a {@link TableSchema}, serialize it as Base64 into
+   * {@code options.getConf()}, and return {@code null} (no dynamic jar).
+   *
+   * @param options Sqoop job options
+   * @param tableName target table name, or null when using {@code --query}
+   * @return always {@code null}
+   * @throws IOException if metadata extraction or schema serialization fails
    */
   public String generateORM(SqoopOptions options, String tableName)
       throws IOException {
-    String existingJar = options.getExistingJarName();
-    if (existingJar != null) {
-      // This code generator is being invoked as part of an import or export
-      // process, and the user has pre-specified a jar and class to use.
-      // Don't generate.
-      if (manager.isORMFacilitySelfManaged()) {
-        // No need to generated any ORM.  Ignore any jar file given on
-        // command line also.
-        LOG.info("The connection manager declares that it self manages mapping"
-            + " between records & fields and rows & columns.  The jar file "
-            + " provided will have no effect");
-      }
-      LOG.info("Using existing jar: " + existingJar);
-      return existingJar;
+    String sqlQuery = options.getSqlQuery();
+    if (tableName == null && sqlQuery == null) {
+      throw new IOException(
+          "Either --table or --query must be specified to resolve table schema.");
     }
-    if (manager.isORMFacilitySelfManaged()) {
-      // No need to generated any ORM.  Ignore any jar file given on
-      // command line also.
-      LOG.info("The connection manager declares that it self manages mapping"
-          + " between records & fields and rows & columns.  No class will"
-          + " will be generated.");
-      return null;
-    }
-    LOG.info("Beginning code generation");
 
-    if (tableName != null && options.getFileLayout() == SqoopOptions.FileLayout.ParquetFile) {
-      String className = options.getClassName() != null ?
-          options.getClassName() : tableName;
-      if (className.equalsIgnoreCase(tableName)) {
-        className = "codegen_" + className;
-        options.setClassName(className);
-        LOG.info("Will generate java class as " + options.getClassName());
+    String[] colNames;
+    if (tableName != null) {
+      String[] dbOutCols = options.getDbOutputColumns();
+      if (dbOutCols != null && dbOutCols.length > 0) {
+        colNames = dbOutCols;
+      } else {
+        colNames = manager.getColumnNames(tableName);
+      }
+      if (colNames == null || colNames.length == 0) {
+        throw new IOException(
+            "Could not retrieve column names for table: " + tableName);
+      }
+    } else {
+      if (sqlQuery.indexOf(SqlManager.SUBSTITUTE_TOKEN) == -1) {
+        throw new IOException("Query [" + sqlQuery + "] must contain '"
+            + SqlManager.SUBSTITUTE_TOKEN + "' in WHERE clause.");
+      }
+      colNames = manager.getColumnNamesForQuery(sqlQuery);
+      if (colNames == null || colNames.length == 0) {
+        throw new IOException(
+            "Could not retrieve column names for query: " + sqlQuery);
       }
     }
 
-    CompilationManager compileMgr = new CompilationManager(options);
-    ClassWriter classWriter = new ClassWriter(options, manager, tableName,
-        compileMgr);
-    classWriter.generate();
-    compileMgr.compile();
-    compileMgr.jar();
-    String jarFile = compileMgr.getJarFilename();
-    this.generatedJarFiles.add(jarFile);
-    return jarFile;
+    Map<String, List<Integer>> colInfoMap = null;
+    try {
+      colInfoMap = manager.getColumnInfo(tableName, sqlQuery);
+    } catch (UnsupportedOperationException uoe) {
+      LOG.debug("ConnManager does not support getColumnInfo; falling back to getColumnTypes", uoe);
+    }
+
+    Map<String, Integer> colTypesMap = null;
+    if (colInfoMap == null) {
+      colTypesMap = manager.getColumnTypes(tableName, sqlQuery);
+      if (colTypesMap == null) {
+        throw new IOException("Could not retrieve column types for "
+            + (tableName != null ? "table " + tableName : "query"));
+      }
+    }
+
+    Map<String, String> colTypeNamesMap = manager.getColumnTypeNames(tableName, sqlQuery);
+
+    String schemaName = tableName != null ? tableName : "query_result";
+    TableSchema tableSchema = new TableSchema(schemaName);
+
+    for (String colName : colNames) {
+      int sqlType;
+      int precision = 0;
+      int scale = 0;
+
+      if (colInfoMap != null) {
+        List<Integer> info = findColumnValue(colInfoMap, colName);
+        if (info == null || info.isEmpty()) {
+          throw new IOException(
+              "Column metadata not found for column '" + colName
+              + "' in " + schemaName);
+        }
+        sqlType = info.get(0).intValue();
+        precision = info.size() > 1 && info.get(1) != null ? info.get(1).intValue() : 0;
+        scale = info.size() > 2 && info.get(2) != null ? info.get(2).intValue() : 0;
+      } else {
+        Integer typeVal = findColumnValue(colTypesMap, colName);
+        if (typeVal == null) {
+          throw new IOException(
+              "SQL type not found for column '" + colName
+              + "' in " + schemaName);
+        }
+        sqlType = typeVal.intValue();
+      }
+
+      String dbTypeName = colTypeNamesMap != null
+          ? findColumnValue(colTypeNamesMap, colName)
+          : null;
+      tableSchema.addColumn(colName, sqlType, precision, scale,
+          dbTypeName != null ? dbTypeName : "");
+    }
+
+    Configuration conf = options.getConf();
+    if (conf == null) {
+      conf = new Configuration();
+      options.setConf(conf);
+    }
+    String encodedSchema = TableSchema.toBase64(tableSchema);
+    conf.set(TableSchema.CONF_TABLE_SCHEMA, encodedSchema);
+
+    LOG.info("Resolved TableSchema for " + schemaName + " with "
+        + tableSchema.getColumnCount() + " column(s) into Configuration.");
+    return null;
   }
 
+  private static <V> V findColumnValue(Map<String, V> map, String colName) {
+    if (map == null || colName == null) {
+      return null;
+    }
+    if (map.containsKey(colName)) {
+      return map.get(colName);
+    }
+    for (Map.Entry<String, V> entry : map.entrySet()) {
+      if (colName.equalsIgnoreCase(entry.getKey())) {
+        return entry.getValue();
+      }
+    }
+    return null;
+  }
 
   @Override
   /** {@inheritDoc} */
@@ -121,21 +193,6 @@ public class CodeGenTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
 
     try {
       generateORM(options, options.getTableName());
-
-      // If the user has also specified Hive import code generation,
-      // use a HiveImport to generate the DDL statements and write
-      // them to files (but don't actually perform the import -- thus
-      // the generateOnly=true in the constructor).
-      if (options.doHiveImport()) {
-        // For Parquet file, the import action will create hive table directly
-        // via kite. So there is no need to create hive table again.
-        if (options.getFileLayout() != SqoopOptions.FileLayout.ParquetFile) {
-          HiveImport hiveImport = new HiveImport(options, manager,
-                  options.getConf(), true);
-          hiveImport.importTable(options.getTableName(),
-                  options.getHiveTableName(), true);
-        }
-      }
     } catch (IOException ioe) {
       LOG.error("Encountered IOException running codegen job: "
           + StringUtils.stringifyException(ioe));
@@ -157,12 +214,12 @@ public class CodeGenTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     RelatedOptions codeGenOpts = getCodeGenOpts(false);
     codeGenOpts.addOption(OptionBuilder.withArgName("table-name")
         .hasArg()
-        .withDescription("Table to generate code for")
+        .withDescription("Table to resolve schema for")
         .withLongOpt(TABLE_ARG)
         .create());
     codeGenOpts.addOption(OptionBuilder.withArgName("statement")
         .hasArg()
-        .withDescription("SQL 'statement' to generate code for")
+        .withDescription("SQL 'statement' to resolve schema for")
         .withLongOpt(SQL_QUERY_ARG)
         .create(SQL_QUERY_SHORT_ARG));
     toolOptions.addUniqueOptions(codeGenOpts);
@@ -170,7 +227,6 @@ public class CodeGenTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     toolOptions.addUniqueOptions(getOutputFormatOptions());
     toolOptions.addUniqueOptions(getInputFormatOptions());
     toolOptions.addUniqueOptions(getHiveOptions(true));
-    toolOptions.addUniqueOptions(getHCatalogOptions());
   }
 
   @Override
@@ -199,7 +255,6 @@ public class CodeGenTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     applyInputFormatOptions(in, out);
     applyCodeGenOptions(in, out, false);
     applyHiveOptions(in, out);
-    applyHCatalogOptions(in, out);
   }
 
   @Override
@@ -215,7 +270,6 @@ public class CodeGenTool extends com.cloudera.sqoop.tool.BaseSqoopTool {
     validateCodeGenOptions(options);
     validateOutputFormatOptions(options);
     validateHiveOptions(options);
-    validateHCatalogOptions(options);
 
     if (options.getTableName() == null
      && options.getSqlQuery() == null) {

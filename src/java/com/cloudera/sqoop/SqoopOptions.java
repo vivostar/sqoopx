@@ -35,14 +35,6 @@ public class SqoopOptions
   public static final int DEFAULT_NUM_MAPPERS =
     org.apache.sqoop.SqoopOptions.DEFAULT_NUM_MAPPERS;
 
-  /** Selects in-HDFS destination file format. */
-  public enum FileLayout {
-    TextFile,
-    SequenceFile,
-    AvroDataFile,
-    ParquetFile
-  }
-
   /**
    * Incremental imports support two modes:
    * <ul>
